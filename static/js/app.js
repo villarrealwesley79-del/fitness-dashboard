@@ -4375,9 +4375,15 @@
         }
     }
 
-    function _pushTimeout(ms, message) {
-        return new Promise((_, reject) => {
-            window.setTimeout(() => reject(new Error(message)), ms);
+    function _pushWithTimeout(promise, ms, message) {
+        let timer = null;
+        return Promise.race([
+            promise,
+            new Promise((_, reject) => {
+                timer = window.setTimeout(() => reject(new Error(message)), ms);
+            }),
+        ]).finally(() => {
+            if (timer !== null) window.clearTimeout(timer);
         });
     }
 
@@ -4429,10 +4435,11 @@
                     _pushSetTestResult('Notifications permission was not granted. Re-enable it in browser or OS settings, then try again.', 'err');
                     return;
                 }
-                const reg = await Promise.race([
+                const reg = await _pushWithTimeout(
                     navigator.serviceWorker.ready,
-                    _pushTimeout(10000, 'service worker did not become ready'),
-                ]);
+                    10000,
+                    'service worker did not become ready',
+                );
                 const vapid = await _pushGetVapidKey();
                 if (!vapid.ok) {
                     _pushSetSetupResult(vapid.message, 'err');
@@ -4442,10 +4449,11 @@
                 opts.applicationServerKey = _pushUrlBase64ToUint8(vapid.publicKey);
                 let subscription = null;
                 try {
-                    subscription = await Promise.race([
+                    subscription = await _pushWithTimeout(
                         reg.pushManager.subscribe(opts),
-                        _pushTimeout(10000, 'push subscription did not complete'),
-                    ]);
+                        10000,
+                        'push subscription did not complete',
+                    );
                 } catch (err) {
                     console.warn('pushManager.subscribe failed:', err);
                     _pushSetSetupResult(`Push subscription failed: ${String((err && err.message) || err || 'service worker or push manager rejected the request')}.`, 'err');
