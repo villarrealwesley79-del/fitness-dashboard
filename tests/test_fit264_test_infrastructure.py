@@ -52,16 +52,56 @@ def _referenced_names(node):
     return {child.id for child in ast.walk(node) if isinstance(child, ast.Name)}
 
 
+def _node_mentions_app_js(node):
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant):
+            if isinstance(child.value, str) and "app.js" in child.value.lower():
+                return True
+            if isinstance(child.value, bytes) and b"app.js" in child.value.lower():
+                return True
+        elif isinstance(child, ast.Attribute) and child.attr.lower().startswith("js"):
+            if (
+                (isinstance(child.value, ast.Name) and child.value.id.lower().endswith("app"))
+                or (
+                    isinstance(child.value, ast.Attribute)
+                    and child.value.attr.lower().endswith("app")
+                )
+            ):
+                return True
+    return False
+
+
+def _tree_may_reference_app_js(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str) and "app.js" in node.value.lower():
+                return True
+            if isinstance(node.value, bytes) and b"app.js" in node.value.lower():
+                return True
+        elif isinstance(node, ast.Name) and node.id == "APP_JS":
+            return True
+        elif isinstance(node, ast.Attribute) and (
+            node.attr.lower().startswith("js") or node.attr == "APP_JS"
+        ):
+            return True
+        elif isinstance(node, ast.Import):
+            if any(alias.name == "js_runtime" for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module == "js_runtime":
+            if any(alias.name == "APP_JS" for alias in node.names):
+                return True
+    return False
+
+
 def _frontend_path_names(tree):
     names = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
-        expression = ast.unparse(node.value).lower()
         # This guard intentionally covers only the app.js behavior surface.
         # HTML, CSS, docs, backend source, and the service worker have their
         # own static-contract reasons and must not be tainted by this audit.
-        if "app.js" in expression:
+        if _node_mentions_app_js(node.value):
             names.update(_assigned_names(node))
     return names
 
@@ -69,7 +109,7 @@ def _frontend_path_names(tree):
 def _reads_frontend_source(node, frontend_path_names):
     def is_frontend_path(expression):
         return (
-            "app.js" in ast.unparse(expression).lower()
+            _node_mentions_app_js(expression)
             or bool(_referenced_names(expression) & frontend_path_names)
         )
 
@@ -358,6 +398,8 @@ def _app_js_assertion_offenders(relative_path, source):
     executable Node tests remain the required proof for those paths.
     """
     tree = ast.parse(source, filename=relative_path)
+    if not _tree_may_reference_app_js(tree):
+        return []
     frontend_path_names = _frontend_path_names(tree)
     runtime_call_names = _verified_runtime_call_names(tree)
     imported_source_names, runtime_module_names = _shared_runtime_source_imports(tree)
@@ -1038,3 +1080,159 @@ def test_app_js_guard_accepts_only_exact_allowlist_tuples():
     assert _app_js_assertion_offenders(
         "tests/other.py", source
     )
+
+
+@pytest.mark.parametrize(
+    "path_expr",
+    [
+        "Path('STATIC/JS/APP.JS')",
+        "Path('static/js/app' '.js')",
+        r"Path('static/js/app\x2ejs')",
+        r"Path(b'static/js/app\x2ejs')",
+    ],
+)
+def test_app_js_guard_catches_mixed_case_concat_and_escaped_paths(path_expr):
+    source = dedent(
+        f"""
+        def test_contract():
+            app_path = {path_expr}
+            source = app_path.read_text()
+            assert 'obfuscated path behavior' in source
+        """
+    )
+
+    offenders = _app_js_assertion_offenders("tests/synthetic.py", source)
+
+    assert {(entry[1], entry[3]) for entry in offenders} == {
+        ("test_contract", "obfuscated path behavior"),
+    }
+
+
+def test_app_js_guard_fast_skips_unrelated_modules():
+    source = dedent(
+        """
+        from pathlib import Path
+        def test_other_assets():
+            sw = Path('static/js/sw.js').read_text()
+            html = Path('templates/index.html').read_text()
+            assert 'self.addEventListener' in sw
+            assert '<html' in html
+        """
+    )
+
+    tree = ast.parse(source, filename="tests/synthetic.py")
+    assert _tree_may_reference_app_js(tree) is False
+    assert _app_js_assertion_offenders("tests/synthetic.py", source) == []
+
+
+def test_shared_runtime_resolves_real_settimeout_timers():
+    result = run_app_js(
+        [],
+        """
+const value = await new Promise((resolve) => {
+  setTimeout(() => resolve('timer-fired'), 20);
+});
+process.stdout.write(JSON.stringify({ value }));
+""",
+    )
+    assert result == {"value": "timer-fired"}
+
+
+def test_shared_runtime_fails_on_unhandled_promise_rejection():
+    with pytest.raises(AssertionError, match="unhandled boom"):
+        run_app_js(
+            [],
+            """
+Promise.reject(new Error('unhandled boom'));
+process.stdout.write(JSON.stringify({ ok: true }));
+""",
+        )
+
+
+def test_shared_runtime_console_log_does_not_corrupt_ipc():
+    first = run_app_js(
+        [],
+        """
+console.log('not valid json {{{');
+console.warn('warning line with\\nnewlines');
+process.stdout.write(JSON.stringify({ status: 'clean' }));
+""",
+    )
+    assert first == {"status": "clean"}
+
+    second = run_app_js(
+        ["capitalize"],
+        "process.stdout.write(JSON.stringify({ value: e.capitalize('next') }));",
+    )
+    assert second == {"value": "Next"}
+
+
+def test_shared_runtime_isolates_host_prototypes_across_calls():
+    first = run_app_js(
+        [],
+        """
+const blocked = {};
+for (const [label, target] of [
+  ['URL', URL],
+  ['URL.prototype', URL.prototype],
+  ['Response.prototype', Response.prototype],
+  ['Headers.prototype', Headers.prototype],
+]) {
+  try {
+    target.__fitPolluted = 'yes';
+  } catch (err) {
+    blocked[label] = err.name;
+  }
+}
+process.stdout.write(JSON.stringify({
+  urlPolluted: '__fitPolluted' in URL,
+  urlProtoPolluted: '__fitPolluted' in URL.prototype,
+  responseProtoPolluted: '__fitPolluted' in Response.prototype,
+  headersProtoPolluted: '__fitPolluted' in Headers.prototype,
+}));
+""",
+    )
+    assert first == {
+        "urlPolluted": False,
+        "urlProtoPolluted": False,
+        "responseProtoPolluted": False,
+        "headersProtoPolluted": False,
+    }
+
+    second = run_app_js(
+        [],
+        """
+process.stdout.write(JSON.stringify({
+  urlPolluted: '__fitPolluted' in URL,
+  urlProtoPolluted: '__fitPolluted' in URL.prototype,
+  responseProtoPolluted: '__fitPolluted' in Response.prototype,
+  headersProtoPolluted: '__fitPolluted' in Headers.prototype,
+}));
+""",
+    )
+    assert second == {
+        "urlPolluted": False,
+        "urlProtoPolluted": False,
+        "responseProtoPolluted": False,
+        "headersProtoPolluted": False,
+    }
+
+
+def test_shared_runtime_recovers_after_worker_crash_and_bad_scenario():
+    with pytest.raises(AssertionError, match="bad scenario failure"):
+        run_app_js([], "throw new Error('bad scenario failure');")
+
+    with pytest.raises(AssertionError, match="exited unexpectedly"):
+        run_app_js(
+            [],
+            """
+const hostProcess = URL.constructor.constructor('return process')();
+hostProcess.exit(1);
+""",
+        )
+
+    recovered = run_app_js(
+        ["capitalize"],
+        "process.stdout.write(JSON.stringify({ value: e.capitalize('recovered') }));",
+    )
+    assert recovered == {"value": "Recovered"}
