@@ -83,17 +83,26 @@ def test_browser_executes_production_active_workout_states(tmp_path):
     )["auth_scope"]
     session = f"fit306-{os.getpid()}"
 
-    def run(*args: str) -> str:
+    def run(*args: str, timeout: int = 120) -> str:
         result = subprocess.run(
-            [*cli, f"-s={session}", *args], cwd=ROOT, text=True,
-            capture_output=True, check=False,
+            [*cli, f"-s={session}", *args],
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout.strip()
 
-    def run_global(*args: str) -> str:
+    def run_global(*args: str, timeout: int = 300) -> str:
         result = subprocess.run(
-            [*cli, *args], cwd=ROOT, text=True, capture_output=True, check=False,
+            [*cli, *args],
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout.strip()
@@ -123,85 +132,184 @@ def test_browser_executes_production_active_workout_states(tmp_path):
         "blocked": (200, {"sync_status": "auth_required"}),
         "saved": (200, {"sync_status": "inserted"}),
     }
+    matrix = json.loads(MATRIX.read_text())
+    visible_modals = {
+        "swap": "#modal-swap",
+        "adjust": "#modal-adjust",
+        "queued": "#modal-workout-saved",
+        "saved": "#modal-workout-saved",
+    }
+    cases_payload = []
+    for case in matrix["states"]:
+        state_fixture = json.loads(json.dumps(fixture))
+        state_fixture["auth_scope"] = auth_scope
+        if case["id"] == "dirty-close":
+            state_fixture["dirty"] = True
+        if case["id"] == "empty":
+            state_fixture["exercises"] = []
+            state_fixture["cardio"] = None
+        if case["id"] == "warning":
+            for logged_set in state_fixture["exercises"][0]["logged_sets"]:
+                logged_set["weight"] = ""
+                logged_set["reps"] = ""
+        draft = {
+            "version": 1,
+            "saved_at": "2026-01-01T00:00:00Z",
+            "auth_scope": auth_scope,
+            "workout": state_fixture,
+        }
+        completion_response = None
+        if case["id"] in completion_responses:
+            status_code, body = completion_responses[case["id"]]
+            completion_response = {"status": status_code, "body": body}
+        cases_payload.append({
+            "id": case["id"],
+            "selector": case["selector"],
+            "expectedText": case["expected_text"],
+            "visibleModal": visible_modals.get(case["id"], "#modal-active"),
+            "draftJson": json.dumps(draft),
+            "completionResponse": completion_response,
+            "screenshotPath": str(tmp_path / f"fit-306-{case['id']}.png"),
+        })
+
+    runner_config = {
+        "baseUrl": f"http://127.0.0.1:{port}/",
+        "viewport": matrix["viewport"],
+        "cases": cases_payload,
+    }
+    runner_script = (
+        "async (page) => {\n"
+        f"  const config = {json.dumps(runner_config)};\n"
+        "  await page.setViewportSize(config.viewport);\n"
+        "  await page.route('**/api/sleep/summary', (route) =>\n"
+        "    route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })\n"
+        "  );\n"
+        "  await page.route('**/api/wearables/today', (route) =>\n"
+        "    route.fulfill({ status: 200, contentType: 'application/json', body: '{\"connected\":false}' })\n"
+        "  );\n"
+        "  await page.addInitScript(() => {\n"
+        "    if (window.name.startsWith('fit306-draft:')) {\n"
+        "      localStorage.setItem('fit168:active-workout-draft:v1', window.name.slice(13));\n"
+        "      window.name = '';\n"
+        "    }\n"
+        "  });\n"
+        "  // Same-origin initial navigation so window.name survives per-state draft handoff.\n"
+        "  await page.goto(config.baseUrl);\n"
+        "  const results = [];\n"
+        "  for (const stateCase of config.cases) {\n"
+        "    // Hand the draft to the init script across the navigation; the app's\n"
+        "    // own boot -> settleActiveWorkoutDraftAfterAuthScope restores it.\n"
+        "    await page.evaluate((draftJson) => {\n"
+        "      window.name = 'fit306-draft:' + draftJson;\n"
+        "    }, stateCase.draftJson);\n"
+        "    await page.goto(config.baseUrl);\n"
+        "    await page.locator('#modal-active').waitFor({ state: 'visible' });\n"
+        "\n"
+        "    let recoveredStatus = null;\n"
+        "    if (stateCase.id === 'recovered-draft') {\n"
+        "      recoveredStatus = await page.locator('#active-workout-status').evaluate((el) => el.textContent.trim());\n"
+        "    }\n"
+        "\n"
+        "    if (stateCase.id === 'dirty-close') {\n"
+        "      await page.evaluate(() => {\n"
+        "        window.confirm = () => false;\n"
+        "        document.querySelector('#modal-active .modal-close').click();\n"
+        "      });\n"
+        "    } else if (stateCase.id === 'swap') {\n"
+        "      await page.locator('.active-swap-btn').click();\n"
+        "    } else if (stateCase.id === 'adjust') {\n"
+        "      await page.locator('#btn-adjust-plan-active').click();\n"
+        "    } else if (stateCase.id === 'delete-remove') {\n"
+        "      await page.locator('.active-remove-btn').click();\n"
+        "    } else if (stateCase.id === 'set-completion') {\n"
+        "      await page.locator('.set-row[data-set=\"0\"] input[data-field=\"done\"]').check();\n"
+        "    } else if (stateCase.id === 'cardio-completion') {\n"
+        "      await page.locator('[data-cardio-field=\"completed\"]').check();\n"
+        "    } else if (stateCase.completionResponse) {\n"
+        "      await page.unroute('**/api/complete-workout');\n"
+        "      const { status, body } = stateCase.completionResponse;\n"
+        "      await page.route('**/api/complete-workout', (route) =>\n"
+        "        route.fulfill({\n"
+        "          status,\n"
+        "          contentType: 'application/json',\n"
+        "          body: JSON.stringify(body),\n"
+        "        })\n"
+        "      );\n"
+        "      await page.locator('#btn-complete-workout').click();\n"
+        "    } else if (stateCase.id === 'warning') {\n"
+        "      await page.locator('#btn-complete-workout').click();\n"
+        "    }\n"
+        "\n"
+        "    await page.locator(stateCase.visibleModal).waitFor({ state: 'visible' });\n"
+        "    await page.locator(stateCase.selector).filter({ hasText: stateCase.expectedText }).waitFor({ state: 'visible' });\n"
+        "    const actual = await page.locator(stateCase.selector).evaluate((el) => el.textContent.trim());\n"
+        "    const evidence = await page.evaluate((visibleModal) => {\n"
+        "      const visible = document.querySelector(visibleModal);\n"
+        "      const sheet = visible.querySelector('.modal-sheet');\n"
+        "      const controls = visible.querySelector('.modal-foot') || sheet;\n"
+        "      const nav = document.querySelector('.tab-bar');\n"
+        "      const cr = controls.getBoundingClientRect();\n"
+        "      const nr = nav.getBoundingClientRect();\n"
+        "      const mr = sheet.getBoundingClientRect();\n"
+        "      const modalZ = Number(getComputedStyle(visible).zIndex);\n"
+        "      const navZ = Number(getComputedStyle(nav).zIndex);\n"
+        "      return {\n"
+        "        visibleModal: visible.id,\n"
+        "        controlsNotObscured: cr.bottom <= nr.top || modalZ > navZ,\n"
+        "        modalInViewport: mr.top >= 0 && mr.bottom <= innerHeight,\n"
+        "        modalZ,\n"
+        "        navZ,\n"
+        "      };\n"
+        "    }, stateCase.visibleModal);\n"
+        "    await page.screenshot({ path: stateCase.screenshotPath });\n"
+        "    results.push({\n"
+        "      id: stateCase.id,\n"
+        "      actual,\n"
+        "      recoveredStatus,\n"
+        "      evidence,\n"
+        "    });\n"
+        "  }\n"
+        "  return results;\n"
+        "}\n"
+    )
+    runner_file = tmp_path / "fit306_runner.js"
+    runner_file.write_text(runner_script, encoding="utf-8")
+
     try:
-        run_global("install-browser", "chromium")
-        run("open", "about:blank")
-        run("route", "**/api/sleep/summary", "--body", "{}", "--content-type", "application/json")
-        run("route", "**/api/wearables/today", "--body", '{"connected":false}', "--content-type", "application/json")
-        run("resize", "390", "844")
-        init_script = (
-            "() => { if (window.name.startsWith('fit306-draft:')) { "
-            "localStorage.setItem('fit168:active-workout-draft:v1', window.name.slice(13)); "
-            "window.name = ''; } }"
+        run_global("install-browser", "chromium", timeout=300)
+        run("open", "about:blank", timeout=120)
+        results = json.loads(
+            run("run-code", "--filename", runner_file.name, "--raw", timeout=180)
         )
-        run("run-code", f"async (page) => {{ await page.addInitScript({init_script}); }}")
-        run("goto", f"http://127.0.0.1:{port}/")  # same-origin so window.name survives
-        for case in json.loads(MATRIX.read_text())["states"]:
-            state_fixture = json.loads(json.dumps(fixture))
-            state_fixture["auth_scope"] = auth_scope
-            if case["id"] == "dirty-close":
-                state_fixture["dirty"] = True
-            if case["id"] == "empty":
-                state_fixture["exercises"] = []
-                state_fixture["cardio"] = None
-            if case["id"] == "warning":
-                for logged_set in state_fixture["exercises"][0]["logged_sets"]:
-                    logged_set["weight"] = ""
-                    logged_set["reps"] = ""
-            draft = {"version": 1, "saved_at": "2026-01-01T00:00:00Z", "auth_scope": auth_scope, "workout": state_fixture}
-            # Hand the draft to the init script across the navigation; the app's
-            # own boot -> settleActiveWorkoutDraftAfterAuthScope restores it.
-            run("eval", f"() => {{ window.name = 'fit306-draft:' + {json.dumps(json.dumps(draft))}; }}", "--raw")
-            run("goto", f"http://127.0.0.1:{port}/")
-            run("run-code", "async (page) => { await page.locator('#modal-active').waitFor({state:'visible'}); }")
+        assert [item["id"] for item in results] == [case["id"] for case in matrix["states"]]
+        assert {item["id"] for item in results} == REQUIRED_STATES
+
+        for case, item in zip(matrix["states"], results):
             if case["id"] == "recovered-draft":
-                assert "Recovered unsaved workout details" in run("eval", "(el) => el.textContent.trim()", "#active-workout-status", "--raw")
-
-            if case["id"] == "dirty-close":
-                run("eval", "() => { window.confirm = () => false; document.querySelector('#modal-active .modal-close').click(); }", "--raw")
-            elif case["id"] == "swap":
-                run("click", ".active-swap-btn")
-            elif case["id"] == "adjust":
-                run("click", "#btn-adjust-plan-active")
-            elif case["id"] == "delete-remove":
-                run("click", ".active-remove-btn")
-            elif case["id"] == "set-completion":
-                run("check", '.set-row[data-set="0"] input[data-field="done"]')
-            elif case["id"] == "cardio-completion":
-                run("check", '[data-cardio-field="completed"]')
-            elif case["id"] in completion_responses:
-                status_code, body = completion_responses[case["id"]]
-                run("unroute", "**/api/complete-workout")
-                run("route", "**/api/complete-workout", "--status", str(status_code), "--body", json.dumps(body), "--content-type", "application/json")
-                run("click", "#btn-complete-workout")
-            elif case["id"] == "warning":
-                run("click", "#btn-complete-workout")
-
-            visible_modal = {
-                "swap": "#modal-swap",
-                "adjust": "#modal-adjust",
-                "queued": "#modal-workout-saved",
-                "saved": "#modal-workout-saved",
-            }.get(case["id"], "#modal-active")
-            run("run-code", f"async (page) => {{ await page.locator('{visible_modal}').waitFor({{state:'visible'}}); }}")
-            run("run-code", f"async (page) => {{ await page.locator({json.dumps(case['selector'])}).filter({{hasText:{json.dumps(case['expected_text'])}}}).waitFor({{state:'visible'}}); }}")
-            actual = run("eval", "(el) => el.textContent.trim()", case["selector"], "--raw")
-            assert case["expected_text"] in actual
-            layout_js = f"""() => {{
-              const visible = document.querySelector({json.dumps(visible_modal)}); const sheet = visible.querySelector('.modal-sheet'); const controls = visible.querySelector('.modal-foot') || sheet; const nav = document.querySelector('.tab-bar');
-              const cr = controls.getBoundingClientRect(); const nr = nav.getBoundingClientRect(); const mr = sheet.getBoundingClientRect(); const modalZ = Number(getComputedStyle(visible).zIndex); const navZ = Number(getComputedStyle(nav).zIndex);
-              return {{ visibleModal: visible.id, controlsNotObscured: cr.bottom <= nr.top || modalZ > navZ, modalInViewport: mr.top >= 0 && mr.bottom <= innerHeight, modalZ, navZ }};
-            }}"""
-            evidence = json.loads(run("eval", layout_js, "--raw"))
+                assert "Recovered unsaved workout details" in (item["recoveredStatus"] or "")
+            assert case["expected_text"] in item["actual"]
+            evidence = item["evidence"]
             assert evidence["controlsNotObscured"] is True
             assert evidence["modalInViewport"] is True
-            run("screenshot", "--filename", str(tmp_path / f"fit-306-{case['id']}.png"))
+            screenshot = tmp_path / f"fit-306-{case['id']}.png"
+            assert screenshot.is_file() and screenshot.stat().st_size > 0
 
-        console = run("console", "warning")
+        console = run("console", "warning", timeout=30)
         assert "Errors: 0, Warnings: 0" in console
-        assert len(list(tmp_path.glob("fit-306-*.png"))) == len(REQUIRED_STATES)
+        screenshots = list(tmp_path.glob("fit-306-*.png"))
+        assert len(screenshots) == len(REQUIRED_STATES)
+        assert all(path.stat().st_size > 0 for path in screenshots)
     finally:
-        subprocess.run([*cli, f"-s={session}", "close"], cwd=ROOT, capture_output=True, check=False)
+        try:
+            subprocess.run(
+                [*cli, f"-s={session}", "close"],
+                cwd=tmp_path,
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            pass
         server.terminate()
         try:
             server.wait(timeout=5)
