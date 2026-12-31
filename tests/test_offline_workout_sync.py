@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import copy
-import importlib
 
 import pytest
 
 
 @pytest.fixture()
-def fitness_app(monkeypatch):
-    module = importlib.import_module("app")
-    module.app.config.update(TESTING=True, LOGIN_DISABLED=True)
+def fitness_app(monkeypatch, isolated_app):
+    module = isolated_app
     monkeypatch.setattr(module, "WORKOUTS", [])
     monkeypatch.setattr(module, "COMPLETED_WORKOUTS", [])
     monkeypatch.setattr(module, "CARDIO_DATA", [])
