@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    # setup-python publishes 3.11.7 for Ubuntu 24.04 but not 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out repository
