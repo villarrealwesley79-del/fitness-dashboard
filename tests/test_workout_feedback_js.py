@@ -24,7 +24,7 @@ async function check(label, override={}, editor={}, retried=false, pending=false
     res.fitnessSessionRetry = retried;
     return res;
   };
-  sandbox.localStorage.getItem = () => pending ? JSON.stringify([{last_status:'pending'}]) : null;
+  sandbox.localStorage.getItem = () => pending ? JSON.stringify([{client_workout_id:'prior',payload:{id:'prior'},last_status:'pending'}]) : null;
   const answer = await e.postCompleteWorkout(payload);
   const detail = e.workoutReceipt({...summary, ...editor}, payload, answer);
   out[label] = [answer.syncStatus, !!detail.finished, detail.records.length];
@@ -66,3 +66,49 @@ def test_queued_and_duplicate_totals_follow_history_rounding():
         ["workoutVolume"],
         "process.stdout.write(JSON.stringify([0, 152.49, 152.5, 152.51, 153.5].map(e.workoutVolume)));",
     ) == [0, 152, 152, 153, 154]
+
+
+def test_unknown_local_queue_never_confirms_a_best_or_overwrites_waiting_data():
+    result = run_app_js(
+        ["loadSyncQueue", "enqueueOfflineWorkout", "removeQueueEntry", "flushSyncQueue",
+         "renderSyncQueueModal", "workoutReceipt"],
+        """
+const payload = {
+  client_workout_id:'fresh', id:'fresh',
+  exercises:[{machine:'Press',sets:[{weight_lbs:110,reps:6}]}],
+};
+const best = {machine:'Press', previous_e1rm:120, e1rm:132};
+const receipt = {total_sets:1, total_volume:660, exercises_count:1, records:[best]};
+const result = {body:{status:'success', workout_id:'fresh', sync_status:'inserted', receipt}};
+const base = {...receipt, firstAttempt:true, syncedHistory:true, allChecked:true, uncheckedSets:0};
+const storage = sandbox.localStorage;
+const log = [];
+let writes = 0, requests = 0;
+storage.setItem = () => { writes++; };
+sandbox.fetch = () => { requests++; throw new Error('unexpected sync'); };
+const host = sandbox.elements['sync-queue-list'] = {};
+const banner = sandbox.elements['sync-banner'] = {hidden:true,classList:{add(){},toggle(){}}};
+sandbox.elements['sync-banner-text'] = {};
+for (const item of ['[','{}','','null','[null]','[{}]','blocked']) {
+  storage.getItem = () => {
+    if (item === 'blocked') throw new Error('blocked');
+    return item;
+  };
+  const saved = e.workoutReceipt(base,payload,result);
+  const added = e.enqueueOfflineWorkout(payload);
+  const removed = e.removeQueueEntry('another');
+  await e.flushSyncQueue();
+  await e.renderSyncQueueModal();
+  log.push([e.loadSyncQueue(), saved.finished, saved.records.length, added, removed,
+            banner.hidden, host.textContent.includes('read')]);
+}
+const healthy = [null, '[]'].map(raw => {
+  storage.getItem = () => raw;
+  return [e.loadSyncQueue(),e.workoutReceipt(base,payload,result).records.length];
+});
+process.stdout.write(JSON.stringify({log,writes,requests,healthy}));
+""",
+    )
+    assert result["log"] == [[None, True, 0, False, False, False, True]] * 7
+    assert result["healthy"] == [[[], 1], [[], 1]]
+    assert result["writes"] == result["requests"] == 0

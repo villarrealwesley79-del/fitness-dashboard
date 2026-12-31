@@ -6536,12 +6536,18 @@
     const WORKOUT_QUEUE_RETRYABLE_STATUSES = new Set(['pending', 'auth_required']);
     let _syncFlushInFlight = false;
 
+    // null means the local history is unknown. Never overwrite unreadable
+    // workouts with an empty queue or use them as evidence of a new best.
     function loadSyncQueue() {
         try {
             const raw = localStorage.getItem(SYNC_QUEUE_KEY);
-            const arr = raw ? JSON.parse(raw) : [];
-            return Array.isArray(arr) ? arr : [];
-        } catch (e) { return []; }
+            if (raw === null) return [];
+            const queue = JSON.parse(raw);
+            if (!Array.isArray(queue) || !queue.every(entry =>
+                typeof entry?.client_workout_id === 'string' && entry.client_workout_id.trim()
+                && entry.payload && typeof entry.payload === 'object' && !Array.isArray(entry.payload))) return null;
+            return queue;
+        } catch { return null; }
     }
 
     function saveSyncQueue(queue) {
@@ -6553,6 +6559,10 @@
 
     function enqueueOfflineWorkout(payload, initialStatus = 'pending') {
         const queue = loadSyncQueue();
+        if (!queue) {
+            renderSyncBanner(queue);
+            return false;
+        }
         const clientId = payload.client_workout_id || payload.id || `w-offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const finalPayload = { ...payload, id: clientId, client_workout_id: clientId, offline: true };
         const idx = queue.findIndex((e) => e.client_workout_id === clientId);
@@ -6575,8 +6585,9 @@
     }
 
     function removeQueueEntry(clientId) {
-        const queue = loadSyncQueue().filter((e) => e.client_workout_id !== clientId);
-        return saveSyncQueue(queue);
+        const queue = loadSyncQueue();
+        if (!queue) return false;
+        return saveSyncQueue(queue.filter(e => e.client_workout_id !== clientId));
     }
 
     function reviewMatchesWorkout(clientId) {
@@ -6585,7 +6596,7 @@
     }
 
     function discardQueueEntry(clientId) {
-        const entry = loadSyncQueue().find(e => e.client_workout_id === clientId);
+        const entry = loadSyncQueue()?.find(e => e.client_workout_id === clientId);
         if (!entry) return;
         const resume = reviewMatchesWorkout(clientId);
         const confirm = resume || ['rejected', 'conflicted', 'auth_required'].includes(entry.last_status);
@@ -6610,6 +6621,7 @@
 
     function updateQueueEntry(clientId, fields) {
         const queue = loadSyncQueue();
+        if (!queue) return;
         const idx = queue.findIndex((e) => e.client_workout_id === clientId);
         if (idx < 0) return;
         queue[idx] = { ...queue[idx], ...fields };
@@ -6675,7 +6687,7 @@
 
     async function syncSingleEntry(clientId) {
         const queue = loadSyncQueue();
-        const entry = queue.find((e) => e.client_workout_id === clientId);
+        const entry = queue?.find((e) => e.client_workout_id === clientId);
         if (!entry) return null;
         try {
             const result = await postCompleteWorkout(entry.payload);
@@ -6718,7 +6730,12 @@
         if (!navigator.onLine || _syncFlushInFlight) return;
         _syncFlushInFlight = true;
         try {
-            const ids = loadSyncQueue()
+            const queue = loadSyncQueue();
+            if (!queue) {
+                renderSyncBanner(queue);
+                return;
+            }
+            const ids = queue
                 .filter((e) => WORKOUT_QUEUE_RETRYABLE_STATUSES.has(e.last_status || 'pending'))
                 .map((e) => e.client_workout_id);
             for (const id of ids) {
@@ -6731,11 +6748,16 @@
     }
 
 
-    function renderSyncBanner() {
+    function renderSyncBanner(queue = loadSyncQueue()) {
         const banner = $('sync-banner');
         const textEl = $('sync-banner-text');
         if (!banner || !textEl) return;
-        const queue = loadSyncQueue();
+        if (!queue) {
+            textEl.textContent = 'Sync queue unavailable';
+            banner.classList.add('has-failed');
+            banner.hidden = false;
+            return;
+        }
         const pending = queue.filter((e) => (e.last_status || 'pending') === 'pending').length;
         const failedStatuses = new Set(['rejected', 'conflicted', 'eviction_failed', 'auth_required']);
         const failed = queue.filter((e) => failedStatuses.has(e.last_status)).length;
@@ -6759,7 +6781,16 @@
         const host = $('sync-queue-list');
         if (!host) return;
         const queue = loadSyncQueue();
+        renderSyncBanner(queue);
         host.innerHTML = '';
+        const intro = qs('.sync-queue-intro');
+        if (intro) intro.hidden = !queue?.length;
+        const retry = $('btn-sync-retry-all');
+        if (retry) retry.textContent = queue ? 'Retry all' : 'Try again';
+        if (!queue) {
+            host.textContent = 'Can’t read workouts waiting to sync. Check storage access and try again. Clearing site data could erase unsynced workouts.';
+            return;
+        }
         if (!queue.length) {
             host.innerHTML = '<div class="empty">No queued workouts.</div>';
             return;
@@ -6774,7 +6805,7 @@
             already_synced: 'Synced',
         };
         queue.forEach((entry) => {
-            const status = entry.last_status || 'pending';
+            const status = Object.hasOwn(statusLabels, entry.last_status) ? entry.last_status : 'pending';
             const row = document.createElement('div');
             row.className = `sync-row sync-row-${status}`;
             const focusRaw = (entry.payload && entry.payload.session_type) || 'workout';
@@ -6789,7 +6820,7 @@
                     <span class="sync-row-title">${escapeHtml(focusLabel)} · ${escapeHtml(dateLabel)}</span>
                     <span class="sync-status-pill sync-status-${status}">${escapeHtml(statusLabels[status] || 'Pending')}</span>
                 </div>
-                <div class="sync-row-meta">${entry.attempts || 0} ${entry.attempts === 1 ? 'attempt' : 'attempts'} · last attempt ${escapeHtml(lastAttempt)}</div>
+                <div class="sync-row-meta">${Number.isSafeInteger(entry.attempts) ? entry.attempts : 0} ${entry.attempts === 1 ? 'attempt' : 'attempts'} · last attempt ${escapeHtml(lastAttempt)}</div>
                 ${reasonHtml}
                 <div class="sync-row-actions">
                     <button class="btn btn-ghost btn-sm" data-sync-discard="${escapeHtml(entry.client_workout_id)}" type="button">${reviewMatchesWorkout(entry.client_workout_id) ? 'Edit workout' : 'Discard'}</button>
@@ -6943,7 +6974,7 @@
             total_sets: totalSets,
             total_volume: workoutVolume(totalVolume),
             firstAttempt,
-            syncedHistory: loadSyncQueue().length === 0,
+            syncedHistory: loadSyncQueue()?.length === 0,
             uncheckedSets,
             allChecked,
             editorSets,
@@ -6986,6 +7017,7 @@
                 aw.saveState = { message: 'Workout saved.', variant: 'ok' };
                 setActiveWorkoutStatus(aw.saveState.message, aw.saveState.variant);
                 const summary = workoutReceipt(summaryBase, completePayload, result);
+                renderSyncBanner();
                 $('modal-active').hidden = true;
                 state.activeWorkout = null;
                 clearActiveWorkoutDraft();
@@ -7040,7 +7072,7 @@
             && receipt.total_volume === base.total_volume;
         const finished = verified && base.firstAttempt && !result.retried && base.allChecked && base.uncheckedSets === 0;
         const records = [];
-        if (finished && base.syncedHistory && !loadSyncQueue().length && Array.isArray(receipt.records)) {
+        if (finished && base.syncedHistory && loadSyncQueue()?.length === 0 && Array.isArray(receipt.records)) {
             for (const best of receipt.records) {
                 if (!(best?.previous_e1rm > 0 && Number.isFinite(best.previous_e1rm)
                     && Number.isFinite(best.e1rm) && best.e1rm > best.previous_e1rm)) continue;
