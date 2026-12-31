@@ -10648,21 +10648,11 @@ def analytics_advanced():
 
 @app.route('/manifest.json')
 def manifest():
-    """PWA manifest."""
-    return jsonify({
-        "name": "Fitness Intelligence",
-        "short_name": "FitDash",
-        "description": "Evidence-based resistance training optimization",
-        "start_url": "/",
-        "display": "standalone",
-        "background_color": "#1a1a2e",
-        "theme_color": "#4361ee",
-        "orientation": "portrait",
-        "icons": [
-            {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
-            {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"}
-        ]
-    })
+    """Serve the same install metadata linked from sign-in and the dashboard."""
+    response = app.send_static_file("manifest.json")
+    response.mimetype = "application/manifest+json"
+    response.cache_control.no_cache = True
+    return response
 
 
 @app.route('/sw.js')
