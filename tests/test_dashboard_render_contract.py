@@ -20,7 +20,7 @@ const element = (classes = []) => {
 };
 ['readiness-gauge-svg', 'dash-hrv', 'dash-rhr', 'dash-sleep', 'reco-title', 'reco-intensity'].forEach((id) => { sandbox.elements[id] = element(); });
 sandbox.elements['reco-why'] = element(['lower-confidence']);
-sandbox.elements['reco-confidence-pct'] = element();
+sandbox.elements['reco-confidence'] = element();
 sandbox.elements['insight-title'] = element();
 sandbox.elements['insight-body'] = element();
 e.state.dashboard = null; e.state.oura = null; e.state.reco = null; e.state.ouraSleep = null;
@@ -33,7 +33,7 @@ process.stdout.write(JSON.stringify({
   hrv: sandbox.elements['dash-hrv'].textContent,
   why: sandbox.elements['reco-why'].textContent,
   whyLowerConfidence: sandbox.elements['reco-why'].classList.has('lower-confidence'),
-  confidence: sandbox.elements['reco-confidence-pct'].textContent,
+  confidence: sandbox.elements['reco-confidence'].textContent,
   insightTitle: sandbox.elements['insight-title'].textContent,
   insightBody: sandbox.elements['insight-body'].textContent,
 }));
@@ -41,10 +41,10 @@ process.stdout.write(JSON.stringify({
         mocks=["gaugeChart"],
     )
     assert output == {
-        "gauge": "", "title": "—", "intensity": "—", "hrv": "--",
-        "why": "Analyzing your readiness, sleep, and training load…",
-        "whyLowerConfidence": False, "confidence": "--%",
-        "insightTitle": "Gathering data…", "insightBody": "",
+        "gauge": "", "title": "—", "intensity": "", "hrv": "--",
+        "why": "No explanation available.",
+        "whyLowerConfidence": False, "confidence": "",
+        "insightTitle": "Recovery summary unavailable", "insightBody": "",
     }
 
 
@@ -181,13 +181,14 @@ const element = () => ({
   classList: { toggle() {}, remove() {}, add() {}, contains() { return false; } }, removeChild() {},
 });
 ['readiness-gauge-svg', 'dash-hrv', 'dash-rhr', 'dash-sleep', 'reco-title', 'reco-intensity', 'reco-why',
- 'reco-confidence-pct', 'insight-title', 'insight-body'].forEach((id) => { sandbox.elements[id] = element(); });
+ 'reco-confidence', 'insight-title', 'insight-body'].forEach((id) => { sandbox.elements[id] = element(); });
 sandbox.__fitSet.gaugeChart(() => {});
 const missing = { status: 'missing' };
 const paint = (openWearablesUsed) => {
   e.state.oura = null; e.state.ouraSleep = null;
   e.state.dashboard = {
     freshness: { wearable_facts: missing },
+    next_workout: { focus: 'Upper body', exercises: [{ exercise: 'Press' }] },
     recommendation_sources: { open_wearables: { used_for_recommendation: openWearablesUsed } },
   };
   e.state.reco = { recommendation: 'strength', reasoning: 'WHOOP recovery 80' };
@@ -201,4 +202,4 @@ process.stdout.write(JSON.stringify({ withOw: paint(true), withoutOw: paint(fals
     assert "No recent wearable data" not in output["withOw"]["why"]
     assert "No recent wearable data" in output["withoutOw"]["why"]
     # The plan is still a workout, so the title must not call the day a rest day.
-    assert output["withoutOw"]["title"] == "Generic Recommendation — No Recent Wearable Data"
+    assert output["withoutOw"]["title"] == "Upper body"

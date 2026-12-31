@@ -8052,23 +8052,35 @@ def wearables_today():
          "sleep_duration", "recovery_score"} | set(_HRV_METRICS),
         days=7,
     )
-    value_of = lambda metric: (_latest_fact_value(facts, metric) or {}).get("value")
-    hrv = (_hrv_facts() or [{}])[-1].get("value")  # the series the plan reads, never a stray old fact
-    sleep_rows = [row for row in _sleep_rows_from_facts(days=7) if _is_valid_nightly_sleep_row(row)]
-    night = sleep_rows[0] if sleep_rows else None
-    steps = _latest_fact_value(facts, "steps")
+    # The newest step, calorie, HRV and sleep readings need not share a date
+    # or provider. Keep provenance tied to the exact rows used for display.
+    readings = {
+        key: _latest_fact_value(facts, metric)
+        for key, metric in (
+            ("steps", "steps"), ("active_calories", "active_calories"),
+            ("active_minutes", "active_minutes"), ("resting_hr", "resting_heart_rate"),
+            ("temperature_deviation", "temperature_deviation"),
+        )
+    }
+    readings["hrv"] = (_hrv_facts() or [None])[-1]  # the same single-provider series the plan reads
+    night = next((row for row in _sleep_rows_from_facts(days=7) if _is_valid_nightly_sleep_row(row)), None)
+    metric_sources = {
+        key: {field: row.get(field) for field in ("date", "provider", "via", "freshness", "observed_at")}
+        for key, row in readings.items() if row
+    }
+    if night:
+        metric_sources["sleep"] = {
+            "date": night["day"], "provider": night["provider"], "via": night["via"],
+            "freshness": night["freshness"], "observed_at": night.get("sleep_end"),
+        }
     return jsonify({
         "date": datetime.now().strftime("%Y-%m-%d"),
         "available": bool(facts or night),
         "readiness": _get_oura_readiness_today(include_open_wearables=False),
         "sleep_score": None,
-        "hrv": hrv,
-        "steps": value_of("steps"),
-        "active_minutes": value_of("active_minutes"),
-        "active_calories": value_of("active_calories"),
-        "activity_day": steps["date"] if steps else None,
-        "resting_hr": value_of("resting_heart_rate"),
-        "temperature_deviation": value_of("temperature_deviation"),
+        **{key: (row or {}).get("value") for key, row in readings.items()},
+        "activity_day": (readings["steps"] or {}).get("date"),
+        "metric_sources": metric_sources,
         "sleep_duration_min": night["sleep_duration_min"] if night else None,
         "sleep_breakdown_min": {
             "deep": night["sleep_deep_min"], "rem": night["sleep_rem_min"],

@@ -50,15 +50,15 @@ def test_missing_exercises_key_is_fine(scope):
 def _paint(next_workout, reco=None):
     scenario = f"""
 const mk = () => ({{ textContent: '—', hidden: true, innerHTML: '', classList: {{ toggle() {{}}, add() {{}}, remove() {{}} }}, setAttribute() {{}}, style: {{}} }});
-['reco-intensity', 'reco-rpe', 'reco-time', 'reco-title'].forEach((id) => {{ sandbox.elements[id] = mk(); }});
+['reco-intensity', 'reco-readiness', 'reco-time', 'reco-title'].forEach((id) => {{ sandbox.elements[id] = mk(); }});
 e.state.dashboard = {{ next_workout: {json.dumps(next_workout)} }};
 e.state.reco = {json.dumps(reco)};
 let error = null;
 try {{ e.paintDashboardFromState(); }} catch (err) {{ error = String(err && err.message || err); }}
 process.stdout.write(JSON.stringify({{
   intensity: sandbox.elements['reco-intensity'].textContent,
-  rpeHidden: sandbox.elements['reco-rpe'].hidden,
-  rpeText: sandbox.elements['reco-rpe'].textContent,
+  readiness: sandbox.elements['reco-readiness'].textContent,
+  title: sandbox.elements['reco-title'].textContent,
   error,
 }}));
 """
@@ -70,21 +70,21 @@ process.stdout.write(JSON.stringify({{
 def test_card_labels_range_as_target_intensity():
     out = _paint({"focus": "upper", "rpe_range": {"min": 7, "max": 8, "label": "7–8"}},
                  {"recommendation": "intensity"})
-    assert out["intensity"] == "Target intensity · RPE 7–8", out
-    assert out["rpeHidden"] is True
+    assert out["intensity"] == "RPE 7–8", out
+    assert out["title"] == "upper"
 
 
 def test_card_without_range_falls_back_and_invents_no_rpe():
     out = _paint({"focus": "upper"}, {"recommendation": "recovery"})
     assert "RPE" not in out["intensity"], out
-    assert out["intensity"] == "upper · Low", out
-    assert out["rpeHidden"] is True
+    assert out["readiness"] == "Low", out
+    assert out["title"] == "upper"
 
 
 def test_card_shows_readiness_word_and_rpe_range_together():
     scenario = """
 const mk = () => ({ textContent: '', hidden: true, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, style: {} });
-['reco-intensity', 'reco-readiness', 'reco-rpe', 'reco-time', 'reco-title'].forEach((id) => { sandbox.elements[id] = mk(); });
+['reco-intensity', 'reco-readiness', 'reco-time', 'reco-title'].forEach((id) => { sandbox.elements[id] = mk(); });
 e.state.dashboard = { next_workout: { focus: 'upper', rpe_range: { min: 7, max: 8, label: '7–8' } } };
 e.state.reco = { recommendation: 'intensity' };
 e.paintDashboardFromState();
@@ -95,7 +95,7 @@ process.stdout.write(JSON.stringify({
 }));
 """
     out = run_app_js(["paintDashboardFromState", "state"], scenario)
-    assert out == {"intensity": "Target intensity · RPE 7–8", "readiness": "upper · High", "readinessHidden": False}, out
+    assert out == {"intensity": "RPE 7–8", "readiness": "High", "readinessHidden": False}, out
 
 
 def test_non_dict_and_boolean_targets_are_ignored(scope):
