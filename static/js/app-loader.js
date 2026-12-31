@@ -5,7 +5,7 @@
         if (started) return;
         started = true;
         const script = document.createElement('script');
-        script.src = '/static/js/app.js?v=20261030-w9';
+        script.src = '/static/js/app.js?v=20261231-duo';
         script.async = true;
         document.body.appendChild(script);
     }

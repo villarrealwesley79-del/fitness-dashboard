@@ -15,10 +15,10 @@ const element = () => ({
   classList: { toggle() {}, remove() {} },
 });
 [
-  'dash-sleep', 'glance-sleep', 'glance-sleep-quality', 'insight-title',
-  'insight-body', 'insight-sparkline', 'v-rhr', 'v-hrv', 'v-hr-zone',
-  'v-hr-zone-sub', 'v-temp', 'v-temp-delta', 'v-steps', 'v-steps-goal',
-  'v-active-cal', 'v-active-cal-goal', 'v-total-cal', 'v-total-cal-goal',
+  'dash-sleep', 'glance-sleep-quality', 'insight-title',
+  'insight-body', 'insight-sparkline', 'v-rhr', 'v-hrv', 'v-rhr-week',
+  'v-rhr-week-sub', 'v-temp', 'v-temp-delta', 'v-steps', 'v-steps-goal',
+  'v-active-cal', 'v-active-cal-goal', 'v-steps-week', 'v-steps-week-sub',
   'v-active-min', 'v-active-min-goal', 'spark-steps', 'spark-active-min',
   'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub', 'v-sleep-score',
   'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta', 'v-bf-delta',
@@ -55,7 +55,6 @@ await e.renderVitals();
 process.stdout.write(JSON.stringify({
   dashboard: {
     sleep: sandbox.elements['dash-sleep'].textContent,
-    glanceSleep: sandbox.elements['glance-sleep'].textContent,
     glanceQuality: sandbox.elements['glance-sleep-quality'].textContent,
     insightTitle: sandbox.elements['insight-title'].textContent,
     insightBody: sandbox.elements['insight-body'].textContent,
@@ -79,7 +78,6 @@ process.stdout.write(JSON.stringify({
     assert output == {
         "dashboard": {
             "sleep": "--",
-            "glanceSleep": "--",
             "glanceQuality": "oura · 2026-06-04 · Check sync",
             "insightTitle": "Sleep data needs review",
             "insightBody": "oura · 2026-06-04 · Check sync",
@@ -186,9 +184,9 @@ def test_vitals_renderer_filters_sleep_plot_to_shared_nightly_contract():
         """
 const element = () => ({ textContent: '', className: '', classList: { toggle() {}, remove() {} } });
 [
-  'v-rhr', 'v-hrv', 'v-hr-zone', 'v-hr-zone-sub', 'v-temp', 'v-temp-delta',
-  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-total-cal',
-  'v-total-cal-goal', 'v-active-min', 'v-active-min-goal', 'spark-steps',
+  'v-rhr', 'v-hrv', 'v-rhr-week', 'v-rhr-week-sub', 'v-temp', 'v-temp-delta',
+  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-steps-week',
+  'v-steps-week-sub', 'v-active-min', 'v-active-min-goal', 'spark-steps',
   'spark-active-min', 'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub',
   'v-sleep-score', 'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta',
   'v-bf-delta', 'v-rhr-delta', 'v-hrv-delta',
@@ -228,9 +226,9 @@ def test_vitals_renderer_pairs_partial_sleep_score_with_valid_last_night():
         """
 const element = () => ({ textContent: '', className: '', classList: { toggle() {}, remove() {} } });
 [
-  'v-rhr', 'v-hrv', 'v-hr-zone', 'v-hr-zone-sub', 'v-temp', 'v-temp-delta',
-  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-total-cal',
-  'v-total-cal-goal', 'v-active-min', 'v-active-min-goal', 'spark-steps',
+  'v-rhr', 'v-hrv', 'v-rhr-week', 'v-rhr-week-sub', 'v-temp', 'v-temp-delta',
+  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-steps-week',
+  'v-steps-week-sub', 'v-active-min', 'v-active-min-goal', 'spark-steps',
   'spark-active-min', 'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub',
   'v-sleep-score', 'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta',
   'v-bf-delta', 'v-rhr-delta', 'v-hrv-delta',
@@ -280,9 +278,9 @@ def test_vitals_renderer_shows_unavailable_for_nullable_sleep_duration():
         """
 const element = () => ({ textContent: '', className: '', classList: { toggle() {}, remove() {} } });
 [
-  'v-rhr', 'v-hrv', 'v-hr-zone', 'v-hr-zone-sub', 'v-temp', 'v-temp-delta',
-  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-total-cal',
-  'v-total-cal-goal', 'v-active-min', 'v-active-min-goal', 'spark-steps',
+  'v-rhr', 'v-hrv', 'v-rhr-week', 'v-rhr-week-sub', 'v-temp', 'v-temp-delta',
+  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-steps-week',
+  'v-steps-week-sub', 'v-active-min', 'v-active-min-goal', 'spark-steps',
   'spark-active-min', 'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub',
   'v-sleep-score', 'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta',
   'v-bf-delta', 'v-rhr-delta', 'v-hrv-delta',
@@ -324,9 +322,9 @@ def test_vitals_renderer_falls_back_to_status_night_when_sleep_summary_fails():
         """
 const element = () => ({ textContent: '', className: '', classList: { toggle() {}, remove() {} } });
 [
-  'v-rhr', 'v-hrv', 'v-hr-zone', 'v-hr-zone-sub', 'v-temp', 'v-temp-delta',
-  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-total-cal',
-  'v-total-cal-goal', 'v-active-min', 'v-active-min-goal', 'spark-steps',
+  'v-rhr', 'v-hrv', 'v-rhr-week', 'v-rhr-week-sub', 'v-temp', 'v-temp-delta',
+  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-steps-week',
+  'v-steps-week-sub', 'v-active-min', 'v-active-min-goal', 'spark-steps',
   'spark-active-min', 'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub',
   'v-sleep-score', 'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta',
   'v-bf-delta', 'v-rhr-delta', 'v-hrv-delta',

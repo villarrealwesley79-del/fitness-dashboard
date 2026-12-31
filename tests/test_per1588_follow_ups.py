@@ -404,9 +404,11 @@ process.stdout.write(JSON.stringify({ afterOlder, afterInvalidate: e.state.nextW
 
 def test_the_rest_day_branch_resets_the_plan_chips():
     out = run_app_js(
-        ["renderNextWorkout"],
+        ["renderNextWorkout", "state"],
         ROUTER + """
+e.state.currentTab = 'tab-workout';
 const chip = (text) => ({ textContent: text });
+document.getElementById = id => sandbox.elements[id] ||= chip('');
 for (const [id, text] of Object.entries({ 'nw-title': 'Push', 'nw-sub': 'x', 'nw-duration': '501 min', 'nw-rpe': 'RPE 8', 'nw-exercise-list': '' })) {
   sandbox.elements[id] = chip(text);
 }

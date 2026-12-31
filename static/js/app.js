@@ -259,6 +259,17 @@
         el.hidden = !message;
         el.textContent = message || '';
         el.className = `active-workout-status ${variant}`.trim();
+        const review = $('btn-active-review-sync');
+        const queued = !!state.activeWorkout?.queuedForSyncReview;
+        if (review) review.hidden = !queued;
+        // The queue owns this snapshot until the user retries it or returns it
+        // to the editor. Never let an apparently editable form ignore changes.
+        for (const id of ['active-workout-body', 'exercise-jump', 'btn-adjust-plan-active', 'btn-complete-workout']) {
+            const node = $(id);
+            if (node) node.inert = queued;
+        }
+        const footer = $('active-workout-summary');
+        if (footer) footer.hidden = queued;
     }
 
     function workoutSaveErrorMessage(err) {
@@ -312,7 +323,7 @@
     function sparkline(container, values, opts = {}) {
         if (!container) return;
         container.innerHTML = '';
-        const clean = (values || []).map(Number).filter((v) => Number.isFinite(v));
+        const clean = (values || []).filter(v => v != null && v !== '').map(Number).filter((v) => Number.isFinite(v));
         if (clean.length < 2) {
             container.innerHTML = '<div class="empty" style="padding:6px;font-size:11px">—</div>';
             return;
@@ -331,22 +342,29 @@
             return [x, y];
         });
         const pathD = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
-        const areaD = pathD + ` L ${pts[pts.length - 1][0].toFixed(1)},${h - pad} L ${pts[0][0].toFixed(1)},${h - pad} Z`;
 
-        const gradId = 'g-' + Math.random().toString(36).slice(2, 8);
         const root = svg({ viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none' });
-        const defs = ns('defs', {}, [
-            ns('linearGradient', { id: gradId, x1: 0, y1: 0, x2: 0, y2: 1 }, [
-                ns('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.35' }),
-                ns('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0' }),
-            ]),
-        ]);
-        root.appendChild(defs);
-        root.appendChild(ns('path', { d: areaD, fill: `url(#${gradId})`, stroke: 'none' }));
         root.appendChild(ns('path', { d: pathD, fill: 'none', stroke: color, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
         const last = pts[pts.length - 1];
         root.appendChild(ns('circle', { cx: last[0], cy: last[1], r: '2.4', fill: color }));
         container.appendChild(root);
+    }
+
+    const chartRedraws = new WeakMap();
+    const chartSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+        for (const { target, contentRect } of entries) {
+            const entry = chartRedraws.get(target);
+            if (entry && contentRect.width && (entry.w !== target.clientWidth || entry.h !== target.clientHeight)) {
+                entry.redraw();
+            }
+        }
+    });
+
+    function chartSize(container, redraw) {
+        const size = { w: container.clientWidth || 320, h: container.clientHeight || 140, redraw };
+        chartRedraws.set(container, size);
+        chartSizes?.observe(container);
+        return size;
     }
 
     function lineChart(container, points, opts = {}) {
@@ -354,12 +372,12 @@
         container.innerHTML = '';
         const pts = (points || []).filter((p) => p && p.value != null && Number.isFinite(Number(p.value)));
         if (pts.length < 2) {
+            chartRedraws.delete(container);
             container.innerHTML = '<div class="empty">Not enough data yet.</div>';
             return;
         }
-        const w = 600;
-        const h = 160;
-        const padL = 28, padR = 10, padT = 10, padB = 22;
+        const { w, h } = chartSize(container, () => lineChart(container, points, opts));
+        const padL = 52, padR = 7, padT = 12, padB = 24;
         const ys = pts.map((p) => Number(p.value));
         const min = Math.min(...ys);
         const max = Math.max(...ys);
@@ -367,7 +385,8 @@
         const emptyMaxY = Number(opts.emptyMaxY) > 0 ? Number(opts.emptyMaxY) : 100;
         const useEmptyDomain = opts.nonNegativeY && max <= 0;
         const minPad = useEmptyDomain ? 0 : (opts.nonNegativeY ? Math.max(0, min - range * 0.12) : min - range * 0.12);
-        const maxPad = useEmptyDomain ? emptyMaxY : max + range * 0.12;
+        const maxPad = useEmptyDomain ? emptyMaxY
+            : max >= 10000 ? Math.ceil(max / 1000) * 1000 : max + range * 0.12;
         const trueRange = maxPad - minPad || 1;
         const plotW = w - padL - padR;
         const plotH = h - padT - padB;
@@ -375,15 +394,7 @@
         const yFor = (v) => padT + plotH * (1 - (v - minPad) / trueRange);
 
         const color = opts.color || '#60a5fa';
-        const gradId = 'lg-' + Math.random().toString(36).slice(2, 8);
         const root = svg({ viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none' });
-        const defs = ns('defs', {}, [
-            ns('linearGradient', { id: gradId, x1: 0, y1: 0, x2: 0, y2: 1 }, [
-                ns('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.35' }),
-                ns('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0' }),
-            ]),
-        ]);
-        root.appendChild(defs);
 
         // Horizontal gridlines (3 lines)
         for (let i = 0; i < 3; i++) {
@@ -393,22 +404,20 @@
         }
 
         const pathD = pts.map((p, i) => (i === 0 ? 'M' : 'L') + xFor(i).toFixed(1) + ',' + yFor(Number(p.value)).toFixed(1)).join(' ');
-        const areaD = pathD + ` L ${xFor(pts.length - 1).toFixed(1)},${h - padB} L ${xFor(0).toFixed(1)},${h - padB} Z`;
-        root.appendChild(ns('path', { d: areaD, fill: `url(#${gradId})`, stroke: 'none' }));
         root.appendChild(ns('path', { d: pathD, fill: 'none', stroke: color, 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
 
         // Y-axis labels (min / max)
-        root.appendChild(ns('text', { x: 6, y: yFor(maxPad) + 4, fill: '#64748b', 'font-size': '10', 'font-weight': '600' }, String(Math.round(maxPad * 10) / 10)));
-        root.appendChild(ns('text', { x: 6, y: yFor(minPad) + 4, fill: '#64748b', 'font-size': '10', 'font-weight': '600' }, String(Math.round(minPad * 10) / 10)));
+        root.appendChild(ns('text', { x: 0, y: yFor(maxPad) + 4, fill: '#64748b', 'font-size': '12', 'font-weight': '600' }, maxPad >= 10000 ? fmtKilo(maxPad) : String(Math.round(maxPad * 10) / 10)));
+        root.appendChild(ns('text', { x: 0, y: yFor(minPad) + 4, fill: '#64748b', 'font-size': '12', 'font-weight': '600' }, String(Math.round(minPad * 10) / 10)));
 
         // X-axis labels (first, middle, last)
-        const labelPts = [0, Math.floor(pts.length / 2), pts.length - 1];
+        const labelPts = plotW > 155 && pts.length >= 3 ? [0, Math.floor(pts.length / 2), pts.length - 1] : [0, pts.length - 1];
         labelPts.forEach((i) => {
             if (!pts[i] || !pts[i].label) return;
             const align = i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle';
             root.appendChild(ns('text', {
                 x: xFor(i), y: h - 6,
-                fill: '#64748b', 'font-size': '10', 'font-weight': '600',
+                fill: '#64748b', 'font-size': '12', 'font-weight': '600',
                 'text-anchor': align,
             }, pts[i].label));
         });
@@ -422,32 +431,31 @@
         if (!container) return;
         container.innerHTML = '';
         const data = (bars || []).filter(b => b && b.value != null);
-        if (!data.length) { container.innerHTML = '<div class="empty">No data.</div>'; return; }
-        const w = 600;
-        const h = 160;
-        const padL = 10, padR = 10, padT = 10, padB = 22;
+        if (!data.length) { chartRedraws.delete(container); container.innerHTML = '<div class="empty">No data.</div>'; return; }
+        const { w, h } = chartSize(container, () => barChart(container, bars, opts));
+        const padL = 4, padR = 4, padT = 6, padB = 22;
         const plotW = w - padL - padR;
         const plotH = h - padT - padB;
         const max = Math.max(...data.map(b => Number(b.value))) || 1;
-        const barW = Math.max(4, Math.min(20, (plotW / data.length) * 0.7));
+        const barW = Math.min(24, (plotW / data.length) * 0.75);
         const gap = (plotW - barW * data.length) / Math.max(1, data.length - 1);
         const color = opts.color || '#60a5fa';
 
         const root = svg({ viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none' });
         data.forEach((b, i) => {
             const x = padL + i * (barW + gap);
-            const bh = Math.max(2, (plotH * Number(b.value)) / max);
+            const bh = Math.max(0, (plotH * Number(b.value)) / max);
             const y = padT + plotH - bh;
             root.appendChild(ns('rect', { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: bh.toFixed(1), rx: '2', fill: color, opacity: i === data.length - 1 ? 1 : 0.75 }));
         });
 
-        const labelIdx = [0, Math.floor(data.length / 2), data.length - 1];
+        const labelIdx = [...new Set([0, Math.floor(data.length / 2), data.length - 1])];
         labelIdx.forEach((i) => {
             const b = data[i];
             if (!b || !b.label) return;
             const x = padL + i * (barW + gap) + barW / 2;
             const align = i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle';
-            root.appendChild(ns('text', { x, y: h - 6, fill: '#64748b', 'font-size': '10', 'font-weight': '600', 'text-anchor': align }, b.label));
+            root.appendChild(ns('text', { x, y: h - 6, fill: '#64748b', 'font-size': '12', 'font-weight': '600', 'text-anchor': align }, b.label));
         });
         container.appendChild(root);
     }
@@ -584,50 +592,158 @@
         container.appendChild(root);
     }
 
-    function gaugeChart(container, value, opts = {}) {
+    // A tick is one point of the estimated score, not a confidence percentage.
+    function gaugeChart(container, value) {
         if (!container) return;
-        container.innerHTML = '';
-        const size = 120;
-        const pct = Math.max(0, Math.min(100, Number(value) || 0));
-        const stroke = 10;
-        const r = size / 2 - stroke - 2;
-        const cx = size / 2, cy = size / 2;
-        const circumference = 2 * Math.PI * r;
-        const dash = (pct / 100) * circumference;
-        const color = pct >= 75 ? '#22c55e' : pct >= 55 ? '#f59e0b' : '#ef4444';
+        const score = Math.round(value);
+        if (container.dataset.score === String(score) && container.firstChild) return;
+        container.dataset.score = score;
+        const dial = svg({ viewBox: '0 0 120 120', 'aria-hidden': 'true' });
+        const paths = ['', ''];
+        for (let i = 0; i < 100; i++) {
+            const a = i * Math.PI / 50;
+            const point = r => [60 + Math.sin(a) * r, 60 - Math.cos(a) * r].map(n => n.toFixed(2)).join(' ');
+            paths[i < score ? 1 : 0] += `M${point(57)}L${point(i % 5 ? 48 : 43)}`;
+        }
+        paths.forEach((d, i) => dial.appendChild(ns('path', { d, stroke: i ? 'var(--forest)' : 'var(--hairline)', 'stroke-width': 2.2 })));
+        const label = document.createElement('div');
+        label.className = 'readiness-gauge-value';
+        label.innerHTML = `<strong>${score}</strong><span>Estimated</span>`;
+        container.setAttribute('aria-label', `Estimated readiness ${score} out of 100`);
+        container.replaceChildren(dial, label);
+    }
 
-        const root = svg({ viewBox: `0 0 ${size} ${size}` });
-        root.appendChild(ns('circle', { cx, cy, r, fill: 'none', stroke: '#1e293b', 'stroke-width': stroke }));
-        root.appendChild(ns('circle', {
-            cx, cy, r,
-            fill: 'none',
-            stroke: color,
-            'stroke-width': stroke,
-            'stroke-linecap': 'round',
-            'stroke-dasharray': `${dash} ${circumference - dash}`,
-            transform: `rotate(-90 ${cx} ${cy})`,
+    function renderDate() {
+        const date = $('today-date');
+        if (date) {
+            date.dateTime = today();
+            date.textContent = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        }
+    }
+
+    // --- Tab navigation and viewport changes ---------------------
+    function setMoreOpen(open) {
+        const toggle = $('more-toggle');
+        if (!toggle) return;
+        const group = $('more-tabs');
+        const selected = qs('.tab-btn.active', group);
+        const compact = toggle.offsetWidth > 0;
+        const expanded = open && compact;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.classList.toggle('active', !!selected);
+        toggle.setAttribute('aria-label', selected ? 'More, ' + selected.textContent.trim() + ' selected' : 'More');
+        $('dock').classList.toggle('expanded', expanded);
+        // Never leave the compact tab list's only keyboard stop in a closed menu.
+        $('tab-btn-dashboard').tabIndex = compact && !expanded && selected
+            ? 0 : state.currentTab === 'tab-dashboard' ? 0 : -1;
+    }
+
+    function wireNavigation() {
+        const toggle = $('more-toggle');
+        const group = $('more-tabs');
+        if (!toggle || !group) return;
+        toggle.addEventListener('click', () => {
+            const open = toggle.getAttribute('aria-expanded') !== 'true';
+            setMoreOpen(open);
+            if (open) (qs('.active', group) || qs('.tab-btn', group)).focus();
+        });
+        document.addEventListener('pointerdown', e => {
+            if (!$('dock').contains(e.target)) setMoreOpen(false);
+        });
+        document.addEventListener('focusin', e => {
+            if (!$('dock').contains(e.target)) setMoreOpen(false);
+        });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+                setMoreOpen(false);
+                toggle.focus();
+                e.preventDefault();
+            }
+        });
+        qsa('[data-go]').forEach(button => button.addEventListener('click', () => {
+            switchTab('tab-' + button.dataset.go);
+            const heading = qs('.tab-content.active .tab-title');
+            if (heading) {
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+            }
         }));
-        container.appendChild(root);
-
-        const overlay = document.createElement('div');
-        overlay.className = 'readiness-gauge-value';
-        overlay.innerHTML = `<div class="val">${Math.round(pct)}<span class="pct">%</span></div><div class="label">${opts.label || ''}</div>`;
-        container.appendChild(overlay);
+        window.matchMedia('(min-width: 640px)').addEventListener('change', () => setMoreOpen(false));
     }
 
-    // --- greeting ------------------------------------------------
-    function renderGreeting() {
-        const h = new Date().getHours();
-        const part = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
-        const sub = $('greeting-sub');
-        if ($('greeting-title')) $('greeting-title').textContent = `Good ${part}.`;
-        if (sub) sub.textContent = `Here's your analysis for ${new Date().toLocaleDateString('en-US', { weekday: 'long' })}.`;
-        if ($('vitals-date')) $('vitals-date').textContent = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        if ($('body-date')) $('body-date').textContent = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-        if ($('log-date-display')) $('log-date-display').textContent = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    // Keep one live form through folds. Width alone cannot tell a flat screen
+    // from a bent one. Use measured segments, or an explicit tabletop choice.
+    function wireDisplay() {
+        const root = document.documentElement;
+        const flex = $('flex-switch');
+        if (!flex) return;
+        const vv = window.visualViewport;
+        const duo = window.matchMedia('(min-width: 640px) and (max-width: 1099px)');
+        let manualWidth = 0;
+        let frame;
+        function layout() {
+            frame = 0;
+            const focused = document.activeElement;
+            const editing = focused?.matches('input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable=true]');
+            const height = vv?.height || window.innerHeight;
+            const top = vv?.offsetTop || 0;
+            const keyboard = editing && height < window.innerHeight - 85;
+            root.classList.toggle('typing', !!keyboard);
+            root.style.setProperty('--visual-height', height + 'px');
+            root.style.setProperty('--visual-top', top + 'px');
+            const segments = window.viewport?.segments || vv?.segments;
+            const [a, b] = segments?.length === 2 ? segments : [];
+            // A rotation changes the fold axis. A keyboard changing only height does not.
+            if (!duo.matches || Math.abs(window.innerWidth - manualWidth) > 100) manualWidth = 0;
+            let posture = manualWidth ? 'flex' : 'flat';
+            let splitStart = posture === 'flex' ? '50dvh' : '50vw', splitEnd = splitStart;
+            let measured = false;
+            if (a && b && duo.matches) {
+                const vertical = Math.abs(a.left - b.left) > Math.abs(a.top - b.top);
+                const start = vertical ? Math.min(a.right, b.right) : Math.min(a.bottom, b.bottom);
+                const end = vertical ? Math.max(a.left, b.left) : Math.max(a.top, b.top);
+                const extent = vertical ? window.innerWidth : window.innerHeight;
+                const minimum = vertical ? 270 : 155;
+                if (start >= minimum && end >= start && extent - end >= minimum
+                    && Math.abs(Math.max(vertical ? a.right : a.bottom, vertical ? b.right : b.bottom) - extent) < 4) {
+                    posture = vertical ? 'book' : 'flex';
+                    splitStart = start + 'px';
+                    splitEnd = end + 'px';
+                    measured = true;
+                }
+            }
+            root.dataset.posture = posture;
+            root.style.setProperty('--split-start', splitStart);
+            root.style.setProperty('--split-end', splitEnd);
+            flex.hidden = measured;
+            flex.setAttribute('aria-checked', String(posture === 'flex'));
+            if (editing && (keyboard || duo.matches)) {
+                const box = focused.getBoundingClientRect();
+                if (box.top < top || box.bottom > height + top) {
+                    focused.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+                }
+            }
+        }
+        function schedule() {
+            if (!frame) frame = requestAnimationFrame(layout);
+        }
+        flex.addEventListener('click', () => {
+            manualWidth = manualWidth ? 0 : window.innerWidth;
+            layout();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+        window.addEventListener('resize', schedule);
+        window.addEventListener('pageshow', schedule);
+        vv?.addEventListener('resize', schedule);
+        vv?.addEventListener('scroll', schedule);
+        document.addEventListener('focusin', schedule);
+        document.addEventListener('focusout', schedule);
+        for (const axis of ['horizontal', 'vertical']) {
+            window.matchMedia(`(${axis}-viewport-segments: 2)`).addEventListener('change', schedule);
+        }
+        layout();
     }
 
-    // --- tab switching -------------------------------------------
     function switchTab(tabId) {
         const panel = document.getElementById(tabId);
         tabId = panel && panel.classList.contains('tab-content') ? tabId : 'tab-dashboard';
@@ -643,6 +759,13 @@
             b.setAttribute('aria-selected', active ? 'true' : 'false');
             b.tabIndex = active ? 0 : -1;
         });
+        if ($('dock')) {
+            const overflow = $('more-tabs');
+            const returnFocus = overflow.contains(document.activeElement);
+            setMoreOpen(false);
+            if (returnFocus && $('more-toggle').offsetWidth) $('more-toggle').focus({ preventScroll: true });
+            qsa('.view-pane', panel).forEach(pane => { pane.scrollTop = 0; });
+        }
         loadTab(tabId);
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
@@ -662,19 +785,20 @@
 
     function handleTabKeydown(e) {
         const key = e.key;
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
         const tabs = qsa('.tab-btn');
         if (!tabs.length) return;
         const current = tabs.indexOf(e.currentTarget);
         if (current < 0) return;
         let next = current;
-        if (key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
-        else if (key === 'ArrowRight') next = (current + 1) % tabs.length;
+        if (key === 'ArrowLeft' || key === 'ArrowUp') next = (current - 1 + tabs.length) % tabs.length;
+        else if (key === 'ArrowRight' || key === 'ArrowDown') next = (current + 1) % tabs.length;
         else if (key === 'Home') next = 0;
         else if (key === 'End') next = tabs.length - 1;
         e.preventDefault();
-        tabs[next].focus();
         switchTab(tabs[next].getAttribute('data-tab'));
+        if ($('more-tabs')?.contains(tabs[next])) setMoreOpen(true);
+        tabs[next].focus();
     }
 
     function focusOpenModal(modal) {
@@ -878,8 +1002,9 @@
         if (!force && state.nextWorkout) return state.nextWorkout;
         const current = startFetch('nextWorkout');
         const payload = await api('/api/next-workout', { timeoutMs: DASHBOARD_FETCH_TIMEOUT_MS });
-        const next = payload && payload.next_workout ? payload.next_workout : null;
-        if (current()) state.nextWorkout = next; // a superseded or invalidated response must not land in state
+        // Only an explicit null confirms an empty schedule. A missing field is an invalid response.
+        const next = payload?.next_workout;
+        if (current()) state.nextWorkout = next || null; // never cache a superseded or invalidated response
         return next;
     }
     async function getVitals(force = false) {
@@ -936,13 +1061,13 @@
         if (current()) state.ouraTrends = payload;
         return payload;
     }
-    async function getReco(force = false) {
+    async function getReco(force = false, cache = true) {
         if (!force && state.reco) return state.reco;
-        const current = startFetch('reco');
+        const current = cache ? startFetch('reco') : null;
         let payload = null;
         try { payload = await api('/api/recommendation/smart', { timeoutMs: DASHBOARD_FETCH_TIMEOUT_MS }); }
         catch {}
-        if (current()) state.reco = payload;
+        if (current?.()) state.reco = payload;
         return payload;
     }
     async function getInsights(force = false) {
@@ -998,7 +1123,7 @@
     }
 
     // --- Freshness chip rendering (FIT-2) -------------------------
-    const RECO_CONF_LABEL = { high: '92%', medium: '78%', low: '62%' };
+    const RECO_CONF_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
     function humanizeMuscle(s) {
         return String(s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
@@ -1012,7 +1137,12 @@
         if (facts.status === 'missing') {
             return { cls: 'stale', label: 'Wearables · no data' };
         }
-        const label = 'Wearables · ' + (ago(facts.last_data_point) || 'today');
+        const observed = facts.last_data_point;
+        // A calendar day is not a timestamp. Don't pretend midnight was the observation time.
+        const age = /^\d{4}-\d{2}-\d{2}$/.test(observed)
+            ? (observed === today() ? 'Today' : fmtDate(observed))
+            : ago(observed);
+        const label = [facts.status === 'fresh' ? 'Fresh' : facts.status === 'aging' ? 'Aging' : 'Stale', age].filter(Boolean).join(' · ');
         if (facts.status === 'fresh')  return { cls: 'ok',    label };
         if (facts.status === 'aging')  return { cls: 'warn',  label };
         if (facts.status === 'stale')  return { cls: 'stale', label };
@@ -1180,26 +1310,6 @@
         }).join(', ') + '.';
     }
 
-    // "Sources: sleep Oura · recovery Oura · activity WHOOP via Open Wearables · 07:12"
-    function buildSourcesLine(proof, syncedAt) {
-        if (!proof) return '';
-        const parts = ['sleep', 'recovery', 'activity']
-            .filter(function (domain) { return proof[domain] && proof[domain].provider; })
-            .map(function (domain) {
-                const node = proof[domain];
-                const archive = node.via === 'archive' ? ' (archive)' : '';
-                return `${domain} ${sourceDisplayName(node.provider)}${archive}`;
-            });
-        if (!parts.length) return '';
-        const lastLive = parts.map(function (part) { return part.indexOf('(archive)') < 0; }).lastIndexOf(true);
-        if (lastLive >= 0) parts[lastLive] += ' via Open Wearables'; // archive rows were not fetched from Open Wearables
-        const when = syncedAt ? new Date(syncedAt) : null;
-        if (when && !isNaN(when.getTime())) {
-            parts.push('checked ' + when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
-        }
-        return 'Sources: ' + parts.join(' · ');
-    }
-
     function buildWearableSignalsSummary(wearables) {
         if (!wearables.length) return 'Wearable freshness has not loaded yet.';
         return wearables.map(function (entry) {
@@ -1250,6 +1360,42 @@
         });
     }
 
+    const METRIC_NAMES = {
+        hrv: 'HRV', resting_hr: 'Resting HR', sleep: 'Sleep', steps: 'Steps',
+        active_calories: 'Active calories', active_minutes: 'Active minutes', temperature_deviation: 'Temperature change',
+    };
+
+    function signalRows(proof, metrics) {
+        const rows = [];
+        for (const domain of ['sleep', 'recovery', 'activity']) {
+            const source = proof?.[domain];
+            for (const fact of [source, source?.guard_source]) {
+                if (!fact?.provider) continue;
+                const label = (fact.fields_used || []).map(field => field === 'hrv_trend' ? 'HRV trend' : field.replace(/_/g, ' ')).join(', ');
+                rows.push({ label: label || domain, fact });
+            }
+        }
+        for (const [key, name] of Object.entries(METRIC_NAMES)) {
+            if (metrics?.[key]?.provider) rows.push({ label: name, fact: metrics[key] });
+        }
+        return rows;
+    }
+
+    function displayReadingDate(source) {
+        if (!source?.date || (source.date === today() && source.freshness !== 'stale')) return '';
+        return fmtDate(source.date);
+    }
+
+    function readingSource(key) {
+        const wearable = state.oura;
+        const detail = wearable?.metric_sources?.[key];
+        if (detail) return detail;
+        if (key === 'steps' && wearable?.activity_day) return { date: wearable.activity_day };
+        const domain = { steps: 'activity', active_calories: 'activity', active_minutes: 'activity',
+            hrv: 'recovery', resting_hr: 'recovery', sleep: 'sleep' }[key];
+        return wearable?.sources?.[domain];
+    }
+
     function renderRecommendationSourceSummary(dash, reco, freshness) {
         const recommendationSources = normalizeRecommendationSources(
             (dash && dash.recommendation_sources) || (reco && reco.recommendation_sources) || []
@@ -1272,16 +1418,53 @@
             .map(function (src) { return src && src.recommendation_sources && src.recommendation_sources.source_proof; })
             .find(Boolean);
         const factsFreshness = freshness && freshness.wearable_facts;
-        const sourcesLine = buildSourcesLine(proofSources, factsFreshness && factsFreshness.last_sync_attempt);
-        const summary = $('reco-sources-summary');
+        const origin = $('source-origin');
         const note = $('reco-sources-note');
         const openBtn = $('btn-reco-sources');
         const drawerSummary = $('reco-sources-drawer-summary');
-
-        if (summary) summary.textContent = sourcesLine || buildRecommendationSourcesSummary(recommendationSources);
+        const dates = $('signal-dates');
+        const rows = signalRows(proofSources || state.oura?.sources, state.oura?.metric_sources);
+        const providers = [...new Set(rows.map(({ fact }) => sourceDisplayName(fact.provider)))];
+        const fromArchive = rows.some(({ fact }) => fact.via === 'archive');
+        if (origin) origin.textContent = providers.length
+            ? providers.join(' + ') + (fromArchive ? ' · includes archive' : ' via Open Wearables')
+            : 'Wearable sources';
+        const chip = $('reco-fresh-wearables');
+        if (chip && rows.some(({ fact }) => displayReadingDate(fact)) && factsFreshness?.status === 'fresh') {
+            chip.className = 'warn';
+            chip.textContent = 'Check dates';
+        }
+        if (dates) {
+            // Group metrics with matching evidence instead of implying one provider supplied them all.
+            const groups = new Map();
+            for (const { label, fact } of rows) {
+                const observed = fact.observed_at ? new Date(fact.observed_at) : null;
+                const timestamp = observed && !isNaN(observed.getTime())
+                    ? observed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+                const when = [fact.date, timestamp].filter(Boolean).join(' ');
+                const source = [sourceDisplayName(fact.provider), fact.via === 'archive' ? 'archive' : '', when, fact.freshness].filter(Boolean).join(' · ');
+                if (!groups.has(source)) groups.set(source, new Set());
+                groups.get(source).add(label);
+            }
+            dates.replaceChildren();
+            for (const [source, labels] of groups) {
+                const line = document.createElement('div');
+                const label = document.createElement('strong');
+                const title = [...labels].join(', ');
+                label.textContent = title[0].toUpperCase() + title.slice(1);
+                line.append(label, source);
+                dates.appendChild(line);
+            }
+        }
         if (note) note.textContent = buildWearableSignalsSummary(wearableSources);
-        if (drawerSummary) drawerSummary.textContent = summary ? summary.textContent : 'Recommendation source detail is not available yet.';
-        if (openBtn) openBtn.disabled = !recommendationSources.length && !wearableSources.length;
+        if (drawerSummary) {
+            const checked = factsFreshness?.last_sync_attempt;
+            const when = checked ? new Date(checked) : null;
+            drawerSummary.textContent = rows.length
+                ? (when && !isNaN(when.getTime()) ? 'Last sync check ' + when.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Readings and training inputs')
+                : buildRecommendationSourcesSummary(recommendationSources);
+        }
+        if (openBtn) openBtn.disabled = !recommendationSources.length && !wearableSources.length && !rows.length;
 
         renderSourceList(
             'reco-sources-used',
@@ -1876,10 +2059,42 @@
 
 
     // --- Dashboard render ----------------------------------------
-    // FIT-125: render each card as its API resolves instead of awaiting
-    // Promise.all on the slowest call. Cards stay in their HTML placeholder
-    // ("--", "Loading…", etc.) until their data lands, and each paint reads
-    // from state so it tolerates the other endpoints not having returned yet.
+    function renderPlanPreview(plan) {
+        const list = $('exercise-preview');
+        if (!list) return;
+        const exercises = isDisplayablePlan(plan) ? plan.exercises : [];
+        $('plan-list').hidden = !exercises.length;
+        $('today-plan').classList.toggle('strength-day', !!exercises.length);
+        $('plan-label').textContent = exercises.length
+            ? `Today’s plan · ${exercises.length} ${exercises.length === 1 ? 'exercise' : 'exercises'}`
+            : 'Today’s plan';
+        list.replaceChildren();
+        for (const ex of exercises) {
+            const row = document.createElement('li');
+            const name = document.createElement('span');
+            name.textContent = exerciseName(ex);
+            const target = document.createElement('span');
+            const sets = ex.target_sets ?? ex.sets;
+            const reps = ex.target_reps ?? ex.reps ?? ex.rep_range?.join('–');
+            target.textContent = sets && reps ? `${sets} × ${reps}` : '';
+            row.append(name, target);
+            list.appendChild(row);
+        }
+    }
+
+    function setMeter(key, value) {
+        const meter = $(key + '-meter');
+        if (!meter) return;
+        const known = Number.isFinite(value) && value >= 0;
+        const date = displayReadingDate(readingSource(key === 'steps' ? 'steps' : 'active_calories'));
+        meter.hidden = !known || !!date;
+        meter.value = known ? Math.min(value, meter.max) : 0;
+        $('glance-' + key).textContent = known ? fmtInt(value) : '—';
+        $('glance-' + key + '-goal').textContent = known ? (date || '/ ' + fmtInt(meter.max)) : 'No data';
+    }
+
+    let pendingCards = new Set();
+
     async function renderDashboard() {
         // FIT-129: capture both gens at the top so stale fetches landing
         // after a newer render OR after a retry click can be dropped before
@@ -1888,6 +2103,7 @@
         // older same-render fetch flipping a sentinel after a retry click
         // has already superseded it.
         const gen = ++dashboardRenderGen;
+        pendingCards = new Set(['workout', 'vitals', 'guidance', 'sleep']);
         const sentinelGens = {
             ouraError:      ++dashboardSentinelGen.ouraError,
             recoError:      ++dashboardSentinelGen.recoError,
@@ -1917,20 +2133,21 @@
         // renderDashboard() has started OR a retry click on this chip has
         // bumped the per-sentinel gen, so a stale fetcher can't re-surface
         // the chip after the user has moved on.
-        const settle = (ok, sentinel) => {
+        const settle = (ok, sentinel, section) => {
             if (gen !== dashboardRenderGen) return;
+            pendingCards.delete(section);
             if (sentinelGens[sentinel] !== dashboardSentinelGen[sentinel]) return;
             if (!ok) state[sentinel] = true;
             repaint();
         };
 
-        // FIT-128/129: getDashboard rejects on failure (unlike the other
-        // three, which swallow and return null). Both endpoints feed the AI
-        // Recommendation card, so both map to recoError.
-        const dashP  = getDashboard().then(() => settle(true,      'recoError'),       () => settle(false, 'recoError'));
-        const ouraP  = getOuraStatus().then(v => settle(v != null, 'ouraError'));
-        const recoP  = getReco().then(v       => settle(v != null, 'recoError'));
-        const sleepP = getOuraSleep().then(v  => settle(v != null, 'ouraSleepError'));
+        const dashP = getDashboard().then(
+            data => settle(data != null && (data.next_workout === null || isDisplayablePlan(data.next_workout)), 'recoError', 'workout'),
+            () => settle(false, 'recoError', 'workout')
+        );
+        const ouraP = getOuraStatus().then(v => settle(v != null, 'ouraError', 'vitals'));
+        const recoP = getReco().then(v => settle(v != null, 'recoError', 'guidance'));
+        const sleepP = getOuraSleep().then(v => settle(v != null, 'ouraSleepError', 'sleep'));
 
         // Independent trend + history charts paint as soon as their own data lands.
         // A superseded render's late charts never repaint over the newer render's.
@@ -1947,7 +2164,9 @@
     function paintDashboardFromState() {
         const dash = state.dashboard;
         const oura = state.oura;
-        const reco = state.reco;
+        const mismatch = dash?.next_workout?.id && state.reco?.next_workout?.id &&
+            dash.next_workout.id !== state.reco.next_workout.id;
+        const reco = mismatch ? null : state.reco;
         const sleep = state.ouraSleep;
         const dashboardSleepQualityKnown = sleep && sleep.data_quality
             && sleep.data_quality.status;
@@ -1971,19 +2190,28 @@
         const dashReadiness = dash && dash.recomp_command && dash.recomp_command.readiness != null ? dash.recomp_command.readiness : null;
         const readiness = ouraReadiness != null ? ouraReadiness : dashReadiness;
 
-        if (readiness != null) {
-            gaugeChart($('readiness-gauge-svg'), readiness, { label: readiness >= 75 ? 'Very Good' : readiness >= 55 ? 'Good' : 'Low' });
+        if (Number.isFinite(readiness) && readiness >= 0 && readiness <= 100 && !dashboardSleepInconsistent) {
+            gaugeChart($('readiness-gauge-svg'), readiness);
         } else {
             // Clear the SVG so a prior session's ring/value doesn't linger.
             // gaugeChart is the only writer to this container.
             const gaugeEl = $('readiness-gauge-svg');
-            if (gaugeEl) gaugeEl.innerHTML = '';
+            if (gaugeEl) {
+                gaugeEl.innerHTML = '';
+                gaugeEl.setAttribute?.('aria-label', 'Readiness unavailable');
+            }
         }
 
         if ($('dash-hrv')) $('dash-hrv').textContent = oura && oura.hrv != null ? `${oura.hrv} ms` : '--';
         if ($('dash-rhr')) $('dash-rhr').textContent = oura && oura.resting_hr != null ? `${oura.resting_hr} bpm` : '--';
         if ($('dash-sleep')) $('dash-sleep').textContent = !dashboardSleepQualityKnown || dashboardSleepInconsistent ? '--'
             : (sleep && sleep.last_night && sleep.last_night.total_sleep_min != null ? fmtDur(sleep.last_night.total_sleep_min) : '--');
+
+        for (const [id, key] of [['dash-hrv', 'hrv'], ['dash-rhr', 'resting_hr'], ['dash-sleep', 'sleep']]) {
+            const el = $(id);
+            const date = displayReadingDate(readingSource(key));
+            if (el && date && el.textContent !== '--') el.textContent += ' · ' + date;
+        }
 
         // Recommendation card — FIT-1 brief + FIT-2 honest freshness
         const nw = dash && dash.next_workout ? dash.next_workout : null;
@@ -1998,62 +2226,54 @@
         const wearableAllMissing = wearableStatuses.length > 0 && wearableStatuses.every(function (s) { return s === 'missing'; });
         const wearableDegraded = wearableStale || wearableAllMissing;
 
-        // Title — swap to lower-confidence variant when wearable signal is gone
-        let recoTitle;
-        if (wearableAllMissing) {
-            recoTitle = 'Generic recommendation — no recent wearable data';
-        } else if (wearableStale) {
-            const lastDayIso = freshness && freshness.wearable_facts && freshness.wearable_facts.last_data_point;
-            let daysOld = null;
-            if (lastDayIso) {
-                const t = new Date(lastDayIso).getTime();
-                if (!isNaN(t)) daysOld = Math.max(2, Math.floor((Date.now() - t) / 86400000));
-            }
-            recoTitle = daysOld
-                ? `Generic recommendation — wearable data is ${daysOld} days old`
-                : 'Generic recommendation — wearable data is stale';
-        } else {
-            recoTitle = (reco && reco.suggested_workout) || (nw && (nw.focus || nw.goal_name)) || null;
-        }
+        // The session name comes from the actual plan. Guidance and caveats remain
+        // separate, including when a wearable is missing but a plan still exists.
+        const isRest = dash?.next_workout === null;
+        const planReady = isDisplayablePlan(nw);
+        const canStart = planReady && nw.exercises.length > 0;
+        const planPending = !dash && pendingCards.has('workout');
+        const title = [nw?.focus, nw?.goal_name].find(v => typeof v === 'string' && v.trim()) || '';
         if ($('reco-title')) {
-            if (recoTitle) {
-                $('reco-title').textContent = recoTitle.replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
-            } else {
-                // Reset to HTML placeholder so a prior session's title doesn't linger.
-                $('reco-title').textContent = '—';
-            }
+            $('reco-title').classList.toggle('long', String(title || '').length > 13 || (!title && state.recoError));
+            $('reco-title').textContent = title ? String(title).replace(/_/g, ' ')
+                : isRest ? 'Rest day' : canStart ? 'Workout' : (!planPending && state.recoError ? 'Plan unavailable' : '—');
         }
+        if ($('plan-status')) {
+            const status = $('plan-status');
+            const missing = [...pendingCards].filter(section => (
+                (section === 'workout' && !dash) || (section === 'vitals' && !oura)
+                || (section === 'guidance' && !reco) || (section === 'sleep' && !sleep)
+            ));
+            const warning = wearableAllMissing ? 'No recent wearable data. Using a general plan.'
+                : wearableStale ? 'Wearable data is stale. Check your sources.' : '';
+            status.textContent = isRest ? 'No workout scheduled today.'
+                : planReady && !canStart ? 'No strength exercises scheduled.'
+                : !planPending && !planReady && state.recoError ? 'Retry to check today’s workout.'
+                : warning || (missing.length ? 'Loading ' + missing.join(', ') + '…' : '');
+            status.hidden = !status.textContent;
+            status.classList.toggle('caution', !!warning || state.recoError);
+        }
+        if ($('btn-start-workout')) $('btn-start-workout').disabled = !canStart;
+        if ($('btn-adjust-plan')) $('btn-adjust-plan').disabled = !canStart;
+        renderPlanPreview(nw);
 
-        // Intensity metadata / time chip. RPE is an exercise-derived range;
-        // `nw.goal` is an id string, not an object carrying an RPE target.
-        const focusLabel = nw ? (nw.focus || nw.goal_name || '') : '';
-        const intensityWord = reco && reco.recommendation
-            ? (reco.recommendation === 'intensity' ? 'High'
-                : reco.recommendation === 'moderate' ? 'Moderate'
-                : reco.recommendation === 'recovery' ? 'Low'
-                : reco.recommendation)
-            : null;
-        const readinessText = [focusLabel.replace(/_/g, ' '), intensityWord].filter(Boolean).join(' · ');
-        const rpeLabel = nw && nw.rpe_range && nw.rpe_range.label;
-        const targetIntensity = rpeLabel ? `Target intensity · RPE ${rpeLabel}` : '';
-        if ($('reco-intensity')) {
-            // Reset to HTML placeholder so a prior session's chip doesn't linger.
-            $('reco-intensity').textContent = targetIntensity || readinessText || '—';
-        }
+        const intensity = nw ? reco?.recommendation : null;
+        const intensityWord = { intensity: 'High', moderate: 'Moderate', recovery: 'Low' }[intensity] || intensity;
+        const target = nw?.rpe_range?.label;
+        if ($('reco-intensity')) $('reco-intensity').textContent = target ? `RPE ${target}` : '';
         if ($('reco-readiness')) {
-            // With an RPE range the readiness word moves here, so both show.
-            const readinessShown = targetIntensity && readinessText;
-            $('reco-readiness').textContent = readinessShown ? readinessText : '';
-            $('reco-readiness').hidden = !readinessShown;
+            $('reco-readiness').textContent = intensityWord || '';
+            $('reco-readiness').hidden = !intensityWord;
         }
-        const timeMin = nw && nw.estimated_minutes;
         if ($('reco-time')) {
-            if (timeMin) { $('reco-time').textContent = `${timeMin} min`; $('reco-time').hidden = false; }
-            else { $('reco-time').hidden = true; }
+            const minutes = nw?.estimated_minutes;
+            $('reco-time').textContent = minutes ? `${minutes} min` : '';
+            if ($('plan-time')) $('plan-time').hidden = !minutes;
         }
-        if ($('reco-rpe')) {
-            $('reco-rpe').hidden = true;
-        }
+        if ($('reco-guidance')) $('reco-guidance').textContent = reco?.suggested_workout || '';
+        const confidence = Object.hasOwn(RECO_CONF_LABEL, reco?.confidence_level)
+            ? RECO_CONF_LABEL[reco.confidence_level] : '';
+        if ($('reco-confidence')) $('reco-confidence').textContent = confidence ? confidence + ' confidence' : '';
 
         // FIT-88: last-session badge — one-liner showing how the completion
         // shaped the next recommendation. Hidden when no recent completion.
@@ -2136,64 +2356,32 @@
             }
         }
 
-        // Reason / "why" — wearable reasoning
         const whyEl = $('reco-why');
         if (whyEl) {
-            let whyText = null;
-            if (wearableAllMissing) {
-                whyText = 'No recent wearable data — showing a conservative default. Sync your wearables for a personalized recommendation.';
-            } else if (wearableStale) {
-                whyText = ((reco && reco.reasoning) ? reco.reasoning + '. ' : '') + 'Confidence is lowered because wearable data is stale.';
-            } else if (reco && reco.reasoning) {
-                whyText = reco.reasoning;
-            }
-            if (whyText) {
-                whyEl.textContent = whyText;
-                whyEl.classList.toggle('lower-confidence', wearableDegraded);
-            } else {
-                // Reset to HTML placeholder so a prior session's reasoning doesn't linger.
-                whyEl.textContent = 'Analyzing your readiness, sleep, and training load…';
-                whyEl.classList.remove('lower-confidence');
-            }
-        }
-
-        // Confidence — server-driven bucket → label; legacy ladder as fallback.
-        // Ladder is gated on readiness != null so cold-open doesn't paint the
-        // worst-bucket '45%' over the '--%' HTML placeholder.
-        const confLabel = (reco && reco.confidence_level && RECO_CONF_LABEL[reco.confidence_level])
-            || (readiness != null ? (readiness >= 80 ? '92%' : readiness >= 65 ? '78%' : readiness >= 50 ? '62%' : '45%') : null);
-        if ($('reco-confidence-pct')) {
-            if (confLabel) {
-                $('reco-confidence-pct').textContent = confLabel;
-            } else {
-                // Reset to '--%' HTML placeholder so a prior session's % doesn't linger.
-                $('reco-confidence-pct').textContent = '--%';
-            }
+            whyEl.textContent = wearableAllMissing ? 'No recent wearable data. Sync your device to personalize the plan.'
+                : wearableStale ? 'The latest wearable data is stale. Check the observation dates in Sources.'
+                : reco?.reasoning || (pendingCards.has('guidance') ? 'Checking training load…' : 'No explanation available.');
+            whyEl.classList.toggle('lower-confidence', wearableDegraded);
         }
 
         // Freshness chips (always render — null freshness shows "unknown" state)
         renderFreshnessChips(freshness);
         renderRecommendationSourceSummary(dash, reco, freshness);
 
-        // Today at a glance
-        if ($('glance-steps')) $('glance-steps').textContent = fmtInt(oura && oura.steps);
-        if ($('glance-steps-goal')) $('glance-steps-goal').textContent = oura && oura.steps != null ? `${Math.round((oura.steps / 10000) * 100)}% of 10,000` : 'Pending sync';
-        if ($('glance-cal')) $('glance-cal').textContent = fmtInt(oura && oura.active_calories);
-        if ($('glance-cal-goal')) $('glance-cal-goal').textContent = oura && oura.active_calories != null ? `${Math.round((oura.active_calories / 800) * 100)}% of 800` : '';
-        if ($('glance-sleep')) $('glance-sleep').textContent = !dashboardSleepQualityKnown || dashboardSleepInconsistent ? '--'
-            : (sleep && sleep.last_night && sleep.last_night.total_sleep_min != null ? fmtDur(sleep.last_night.total_sleep_min) : '--');
+        setMeter('steps', oura?.steps);
+        setMeter('cal', oura?.active_calories);
         if ($('glance-sleep-quality')) {
             const score = oura && oura.sleep_score;
             $('glance-sleep-quality').textContent = dashboardSleepInconsistent || sleepQualityWarning ? sleepQualityAction
-                : (score != null ? (score >= 85 ? 'Excellent' : score >= 70 ? 'Good' : 'Fair') : '—');
+                : (score != null ? 'Sleep score ' + score : '');
         }
         const bs = (dash && dash.body_stats) || {};
         if ($('glance-weight')) $('glance-weight').textContent = bs.latest_weight != null ? `${fmtDecimal(bs.latest_weight, 1)} lb` : '--';
         if ($('glance-weight-delta')) {
             const ch = bs.weight_change_30d;
-            if (ch == null) $('glance-weight-delta').textContent = bs.trend || '—';
+            if (ch == null) $('glance-weight-delta').textContent = bs.trend || '';
             else {
-                $('glance-weight-delta').textContent = (ch > 0 ? '↑' : ch < 0 ? '↓' : '·') + ' ' + Math.abs(ch).toFixed(1) + ' lb';
+                $('glance-weight-delta').textContent = (ch > 0 ? '↑' : ch < 0 ? '↓' : '·') + ' ' + Math.abs(ch).toFixed(1) + ' lb · 30d';
             }
         }
 
@@ -2207,18 +2395,23 @@
                 if ($('insight-title')) $('insight-title').textContent = 'Sleep data needs review';
                 if ($('insight-body')) $('insight-body').textContent = sleepQualityAction;
             } else {
-            const recoFactors = reco.readiness_factors;
-            let insightTitle = 'Recovery is on track';
-            let insightBody = reco.reasoning || 'Keep your sleep consistent and you\'ll stay ready.';
-            if (recoFactors) {
-                if (recoFactors.sleep_debt && recoFactors.sleep_debt.status === 'severe') {
-                    insightTitle = 'Sleep debt is high';
-                    insightBody = recoFactors.sleep_debt.message;
-                } else if (recoFactors.acwr && recoFactors.acwr.risk === 'detraining') {
-                    insightTitle = 'Training load is low';
-                    insightBody = recoFactors.acwr.message;
+                const recoFactors = reco.readiness_factors;
+                let insightTitle = 'Training outlook';
+                let insightBody = reco.reasoning || 'No recovery summary available.';
+                if (recoFactors) {
+                    const debt = recoFactors.sleep_debt;
+                    if (debt?.sample_count && Number.isFinite(debt.debt_minutes) && debt.debt_minutes >= 0) {
+                        insightTitle = debt.debt_minutes ? fmtDur(debt.debt_minutes) + ' of sleep debt' : 'No sleep debt recorded';
+                        insightBody = `Based on ${debt.sample_count} ${debt.sample_count === 1 ? 'night' : 'nights'}.`;
+                    }
+                    if (recoFactors.sleep_debt && recoFactors.sleep_debt.status === 'severe') {
+                        insightTitle = 'Sleep debt is high';
+                        insightBody = recoFactors.sleep_debt.message;
+                    } else if (recoFactors.acwr && recoFactors.acwr.risk === 'detraining') {
+                        insightTitle = 'Training load is low';
+                        insightBody = recoFactors.acwr.message;
+                    }
                 }
-            }
                 if ($('insight-title')) $('insight-title').textContent = insightTitle;
                 if ($('insight-body')) $('insight-body').textContent = insightBody;
             }
@@ -2226,7 +2419,7 @@
             if ($('insight-title')) $('insight-title').textContent = 'Sleep data needs review';
             if ($('insight-body')) $('insight-body').textContent = sleepQualityAction;
         } else {
-            if ($('insight-title')) $('insight-title').textContent = 'Gathering data…';
+            if ($('insight-title')) $('insight-title').textContent = pendingCards.has('guidance') ? 'Checking training…' : 'Recovery summary unavailable';
             if ($('insight-body')) $('insight-body').textContent = '';
         }
 
@@ -2236,6 +2429,12 @@
         const safeSleepTrendRows = sleepTrendRows.filter((d) => d.duration_min != null
             && (!dashboardSleepInconsistent || d.date !== sleep.data_quality.observed_at));
         const sleepSeries = safeSleepTrendRows.map((d) => d.duration_min / 60);
+        if ($('sleep-chart')) {
+            $('sleep-chart').hidden = sleepSeries.length < 2;
+            const average = sleep?.week_average?.duration_min;
+            $('sleep-chart-title').textContent = 'Sleep · ' + sleepSeries.length + ' nights'
+                + (Number.isFinite(average) ? ' · ' + fmtDur(average) + ' average' : '');
+        }
         sparkline($('insight-sparkline'), sleepSeries, { color: '#22d3ee', height: 32 });
 
         // FIT-128/129: per-card retry chips. Each chip surfaces when its
@@ -2250,13 +2449,16 @@
         paintRetryChip('readiness-retry', state.ouraError, 'ouraError', async () => {
             if (await getOuraStatus(true) == null) throw new Error('readiness retry failed');
         });
-        paintRetryChip('reco-retry', state.recoError, 'recoError', async () => {
+        paintRetryChip('reco-retry', state.recoError || !!mismatch, 'recoError', async () => {
             // The Recommendation chip covers BOTH dashboard and reco
             // because the card chrome is fed by both endpoints. getDashboard
             // throws on failure (unlike the other fetchers); getReco swallows
             // and returns null. Either failing surfaces the chip.
-            let dashOk = true;
-            try { await getDashboard(true); } catch { dashOk = false; }
+            let dashOk = false;
+            try {
+                const dash = await getDashboard(true);
+                dashOk = dash?.next_workout === null || isDisplayablePlan(dash?.next_workout);
+            } catch { /* the guidance request can still recover independently */ }
             const reco = await getReco(true);
             if (!dashOk || reco == null) throw new Error('reco retry failed');
         });
@@ -2269,7 +2471,11 @@
         const chip = $(elementId);
         if (!chip) return;
         chip.hidden = !isErrored;
-        if (!isErrored) return;
+        if (!isErrored) {
+            chip.disabled = false;
+            chip.textContent = 'Couldn’t load · retry';
+            return;
+        }
         chip.onclick = async () => {
             // FIT-129: capture render-gen and bump this chip's sentinel-gen
             // BEFORE retryFn runs. The bump invalidates any older same-render
@@ -2280,13 +2486,15 @@
             const clickGen = dashboardRenderGen;
             const clickSentinelGen = ++dashboardSentinelGen[sentinelKey];
             chip.disabled = true;
-            chip.hidden = true;
+            chip.textContent = 'Retrying…';
             let failed = false;
             try { await retryFn(); } catch { failed = true; }
             finally {
                 if (clickGen !== dashboardRenderGen) return;
                 if (clickSentinelGen !== dashboardSentinelGen[sentinelKey]) return;
                 chip.disabled = false;
+                chip.hidden = !failed;
+                chip.textContent = 'Couldn’t load · retry';
                 state[sentinelKey] = failed;
                 paintDashboardFromState();
             }
@@ -2347,19 +2555,16 @@
         // HRV
         const hrv = oura && oura.hrv;
         $('v-hrv').textContent = hrv != null ? Math.round(hrv) : '--';
-        // HR zone (static approximation)
-        if (rhr != null) {
-            const zone = rhr < 58 ? 'Zone 2' : rhr < 68 ? 'Zone 2' : 'Zone 3';
-            $('v-hr-zone').textContent = zone;
-            $('v-hr-zone-sub').textContent = '';
-        } else {
-            $('v-hr-zone').textContent = '--';
-            $('v-hr-zone-sub').textContent = '';
+        // Use the observed series. A resting pulse cannot identify an exercise zone.
+        const week = (vit?.heart_rate?.trend_7d || []).map(point => point.resting).filter(Number.isFinite);
+        if ($('v-rhr-week')) {
+            $('v-rhr-week').textContent = week.length ? Math.round(week.reduce((a, b) => a + b, 0) / week.length) : '—';
+            $('v-rhr-week-sub').textContent = week.length ? 'Daily average' : 'No readings';
         }
-        // Body temp
-        const tempDev = oura && oura.temperature_deviation;
-        $('v-temp').textContent = tempDev != null ? (98.6 + Number(tempDev)).toFixed(1) : '--';
-        $('v-temp-delta').textContent = tempDev != null ? `${tempDev >= 0 ? '+' : ''}${Number(tempDev).toFixed(2)}°F` : '';
+        // The hub reports a change in degrees Celsius, not an absolute temperature.
+        const tempDev = oura?.temperature_deviation;
+        $('v-temp').textContent = Number.isFinite(tempDev) ? `${tempDev > 0 ? '+' : ''}${tempDev.toFixed(2)}` : '—';
+        $('v-temp-delta').textContent = Number.isFinite(tempDev) ? 'From baseline' : 'No reading';
 
         // Activity
         const steps = oura && oura.steps;
@@ -2368,12 +2573,19 @@
         const activeCal = oura && oura.active_calories;
         $('v-active-cal').textContent = fmtInt(activeCal);
         $('v-active-cal-goal').textContent = activeCal != null ? `${Math.round((activeCal / 800) * 100)}% of 800` : 'of 800 kcal';
-        const totalCal = oura && oura.active_calories ? Math.round(oura.active_calories + 1600) : null;
-        $('v-total-cal').textContent = fmtInt(totalCal);
-        $('v-total-cal-goal').textContent = 'Est. target 2,300';
+        if ($('v-steps-week')) {
+            const avg = vit?.activity?.steps_avg_7d;
+            $('v-steps-week').textContent = fmtInt(avg);
+            $('v-steps-week-sub').textContent = avg == null ? 'No readings' : 'Daily average';
+        }
         const activeMinutes = oura && oura.active_minutes;
         $('v-active-min').textContent = activeMinutes != null ? Math.round(activeMinutes) : '--';
         $('v-active-min-goal').textContent = 'of 80 min';
+
+        for (const [id, key] of [['v-steps-goal', 'steps'], ['v-active-cal-goal', 'active_calories'], ['v-active-min-goal', 'active_minutes']]) {
+            const date = displayReadingDate(readingSource(key));
+            if (date) $(id).textContent = 'Last recorded ' + date;
+        }
 
         // Sparks from trends
         const trends = await getOuraTrends();
@@ -2452,6 +2664,8 @@
         } else { $('v-bf-delta').textContent = ''; }
 
         // RHR/HRV deltas (7d from trends)
+        $('v-rhr-delta').textContent = '';
+        $('v-hrv-delta').textContent = '';
         const rhrSeries = series.map(s => s.resting_hr).filter(v => v != null);
         if (rhrSeries.length >= 2 && rhr != null) {
             const avg = rhrSeries.slice(0, -1).reduce((a, b) => a + b, 0) / Math.max(1, rhrSeries.length - 1);
@@ -2469,60 +2683,108 @@
     }
 
     // --- Next Workout --------------------------------------------
+    function isDisplayablePlan(nw) {
+        if (!Array.isArray(nw?.exercises) || typeof (nw.focus || nw.goal_name || '') !== 'string') return false;
+        return nw.exercises.every(ex => {
+            const name = ex?.exercise || ex?.name || ex?.machine;
+            return typeof name === 'string' && name.trim() && (!ex.rep_range || Array.isArray(ex.rep_range));
+        });
+    }
+
+    function showNextWorkoutDetails(loaded, canStart = false) {
+        for (const id of ['nw-badge', 'nw-chips', 'nw-rationale', 'nw-exercise-title', 'nw-exercise-list']) {
+            $(id).hidden = !loaded;
+        }
+        for (const id of ['btn-start-workout-2', 'btn-adjust-plan-2']) {
+            $(id).hidden = $(id).disabled = !canStart;
+        }
+    }
+
+    function planRpeLabel(nw) {
+        // Use the display-time prescription, including any recovery cap. A general
+        // training goal from settings can be higher than today's actual targets.
+        if (nw.rpe_range?.label) return nw.rpe_range.label;
+        const targets = nw.exercises.map(ex => ex.rpe_target)
+            .filter(v => typeof v === 'number' || typeof v === 'string')
+            .map(Number).filter(v => v >= 1 && v <= 10);
+        if (!targets.length) return '—';
+        const low = Math.min(...targets), high = Math.max(...targets);
+        return low === high ? low : `${low}–${high}`;
+    }
+
     async function renderNextWorkout() {
         const gen = ++nextWorkoutRenderGen;
-        let nw = null;
+        const current = () => gen === nextWorkoutRenderGen && state.currentTab === 'tab-workout';
+        const list = $('nw-exercise-list');
+        const retry = $('nw-retry');
+        showNextWorkoutDetails(false);
+        retry.hidden = true;
+        $('nw-title').textContent = 'Loading workout…';
+        $('nw-sub').textContent = '';
+        $('nw-duration').textContent = '— min';
+        $('nw-rpe').textContent = 'RPE —';
+        $('nw-why').textContent = '';
+        list.innerHTML = '';
+        $('nw-cardio-card').hidden = true;
+        $('nw-cardio-why').hidden = true;
+        for (const id of ['nw-cardio-title', 'nw-cardio-meta', 'nw-cardio-why']) $(id).textContent = '';
+
+        const hadPlan = isDisplayablePlan(state.nextWorkout) || isDisplayablePlan(state.dashboard?.next_workout);
+        let nw;
+        const pending = getNextWorkout(true);
+        const request = fetchSeq.nextWorkout;
         try {
-            nw = await getNextWorkout(true);
+            nw = await pending;
         } catch (err) {
             console.warn('next workout load failed', err);
-            nw = state.nextWorkout || (state.dashboard && state.dashboard.next_workout);
         }
-        if (!nw) {
-            $('nw-title').textContent = 'Rest Day';
-            $('nw-sub').textContent = 'Take recovery seriously today.';
-            $('nw-duration').textContent = '— min'; // a rest day must not keep the last plan's chips
-            $('nw-rpe').textContent = 'RPE —';
-            $('nw-exercise-list').innerHTML = '<div class="empty">No exercises scheduled.</div>';
+        if (!current()) return;
+        if (request !== fetchSeq.nextWorkout || (nw !== null && !isDisplayablePlan(nw))) {
+            $('nw-title').textContent = 'Couldn’t load your plan';
+            $('nw-sub').textContent = hadPlan
+                ? 'Your last plan may be out of date. Retry before starting.'
+                : 'Retry to check today’s workout.';
+            retry.hidden = false;
+            retry.onclick = () => {
+                $('nw-title').focus({ preventScroll: true });
+                return renderNextWorkout();
+            };
             return;
         }
-        const focus = (nw.focus || nw.goal_name || 'Workout').replace(/_/g, ' ');
-        const title = focus.replace(/\b\w/g, (c) => c.toUpperCase());
-        $('nw-title').textContent = title;
-        $('nw-sub').textContent = nw.goal_name || 'Moderate Intensity';
+        if (nw === null) {
+            $('nw-title').textContent = 'Rest Day';
+            $('nw-sub').textContent = 'No workout scheduled.';
+            return;
+        }
+        $('nw-title').textContent = workoutTitle(nw);
+        $('nw-sub').textContent = nw.goal_name || '';
         $('nw-duration').textContent = (nw.estimated_minutes || nw.available_time || '—') + ' min';
-        const renderRpe = (st) => {
-            const goalRpe = (st && st.goal_details && st.goal_details.rpe_target) || null;
-            const exRpes = (nw.exercises || []).map((e) => Number(e.rpe_target)).filter((v) => Number.isFinite(v));
-            const avgExRpe = exRpes.length ? Math.round((exRpes.reduce((a, b) => a + b, 0) / exRpes.length) * 10) / 10 : null;
-            const rpeTarget = goalRpe || avgExRpe;
-            $('nw-rpe').textContent = rpeTarget ? `RPE ${rpeTarget}` : 'RPE —';
-        };
-        const renderWhy = (reco) => {
-            const why = reco && reco.reasoning ? reco.reasoning : 'Your readiness is high and your plan optimizes strength while managing fatigue.';
-            $('nw-why').textContent = why;
-        };
-        renderRpe(null);
-        renderWhy(null);
+        $('nw-rpe').textContent = `RPE ${planRpeLabel(nw)}`;
+        $('nw-why').textContent = 'Loading explanation…';
 
-        getReco().then((reco) => {
-            if (gen !== nextWorkoutRenderGen || state.currentTab !== 'tab-workout') return;
-            renderWhy(reco);
-        }).catch(() => {});
-        getSettings().then((st) => {
-            if (gen !== nextWorkoutRenderGen || state.currentTab !== 'tab-workout') return;
-            renderRpe(st);
-        }).catch((err) => {
-            console.warn('settings unavailable for next workout render', err);
+        // A Plan request is local to this render. It must never replace the
+        // independently cached Today guidance, especially on a plan mismatch.
+        getReco(true, false).catch(() => null).then((reco) => {
+            if (!current()) return;
+            const differentPlan = nw.id && reco?.next_workout?.id && nw.id !== reco.next_workout.id;
+            const reason = request === fetchSeq.nextWorkout && !differentPlan
+                && typeof reco?.reasoning === 'string' && reco.reasoning.trim();
+            $('nw-why').textContent = reason || 'No explanation available.';
         });
 
-        const list = $('nw-exercise-list');
-        list.innerHTML = '';
-        (nw.exercises || []).forEach((ex, i) => {
+        // A uniform session rationale belongs above the list, not under every lift.
+        const commonReason = nw.exercises.length > 1 && (nw.exercises[0].rationale || nw.exercises[0].reason);
+        const sharedReason = commonReason && nw.exercises.every(ex => (ex.rationale || ex.reason) === commonReason);
+        if (sharedReason) {
+            const note = document.createElement('div');
+            note.className = 'exercise-note';
+            note.textContent = commonReason;
+            list.appendChild(note);
+        }
+        nw.exercises.forEach((ex, i) => {
             const card = document.createElement('div');
             card.className = 'ex-card';
             const muscle = (ex.muscle || ex.muscle_group || '').toString().toLowerCase().trim();
-            const tagClass = muscle ? 'tag-' + muscle.replace(/\s+/g, '-') : '';
             const sets = ex.target_sets || ex.sets || 3;
             const reps = ex.target_reps || ex.reps || (ex.rep_range ? ex.rep_range.join('–') : 10);
             const w = ex.target_weight != null ? ex.target_weight : ex.target_weight_lbs;
@@ -2534,22 +2796,23 @@
             card.innerHTML = `
                 <div class="ex-row-1">
                     <div class="ex-num">${i + 1}</div>
-                    <div class="ex-name">${escapeHtml(exerciseName)}</div>
-                    ${muscle ? `<span class="ex-tag ${tagClass}">${escapeHtml(muscle)}</span>` : ''}
+                    <div class="ex-name">${escapeHtml(exerciseName)}
+                        ${muscle ? `<span class="exercise-muscle">${escapeHtml(humanizeMuscle(muscle))}</span>` : ''}
+                    </div>
                     <button class="ex-swap-btn" type="button" data-ex-idx="${i}" data-ex-muscle="${escapeHtml(muscle)}" data-ex-name="${escapeHtml(exerciseName)}" title="Swap this exercise" aria-label="Swap ${escapeHtml(exerciseName)}">⇄</button>
                 </div>
                 <div class="ex-row-2">
-                    <span class="ex-sets">${sets} × ${reps}${weightStr}</span>
-                    ${rpe ? `<span class="ex-rpe">RPE ${rpe}</span>` : ''}
+                    <span class="ex-sets">${escapeHtml(String(sets))} × ${escapeHtml(String(reps))}${weightStr}</span>
+                    ${rpe ? `<span class="ex-rpe">RPE ${escapeHtml(String(rpe))}</span>` : ''}
                     ${ex.rest_label ? `<span class="ex-rpe">Rest ${escapeHtml(ex.rest_label)}</span>` : ''}
                 </div>
                 ${renderLoadHintHtml(loadHint, 'ex-load-hint')}
-                ${rationale ? `<div class="ex-why">${escapeHtml(rationale)}</div>` : ''}
+                ${rationale && !sharedReason ? `<details class="ex-why"><summary>Why this exercise?</summary>${escapeHtml(rationale)}</details>` : ''}
             `;
             card.querySelector('.ex-swap-btn').addEventListener('click', () => openSwap(i, muscle, exerciseName));
             list.appendChild(card);
         });
-        if (!nw.exercises || !nw.exercises.length) list.innerHTML = '<div class="empty">No exercises planned — rest day.</div>';
+        if (!nw.exercises.length) list.innerHTML = '<div class="empty">No strength exercises planned.</div>';
 
         const card = $('nw-cardio-card');
         const c = nw.cardio;
@@ -2573,9 +2836,9 @@
                 cardioWhy.textContent = whyText;
                 cardioWhy.hidden = !whyText;
             }
-        } else {
-            card.hidden = true;
         }
+        // Completion requires at least one logged strength set.
+        showNextWorkoutDetails(true, nw.exercises.length > 0);
     }
 
     // FIT-109: shared helper used by both Next Workout card and the
@@ -2732,6 +2995,25 @@
 
         // today's summary
         const hist = await getHistory();
+        const recent = $('log-recent');
+        if (recent) {
+            const entries = [...(hist?.cardio || []), ...(hist?.recovery || [])]
+                .filter(entry => entry.date)
+                .sort((a, b) => b.date.localeCompare(a.date)
+                    || String(b.created_at || '').localeCompare(String(a.created_at || '')))
+                .slice(0, 5);
+            recent.replaceChildren();
+            if (!entries.length) recent.textContent = 'No cardio or recovery sessions logged yet.';
+            entries.forEach(entry => {
+                const row = document.createElement('div');
+                const title = document.createElement('strong');
+                title.textContent = humanizeMuscle(entry.activity_type || entry.recovery_type || 'Session');
+                const date = document.createElement('span');
+                date.textContent = entry.date === today() ? 'Today' : fmtDate(entry.date);
+                row.append(date, title, entry.duration_minutes != null ? fmtDur(entry.duration_minutes) : '—');
+                recent.append(row);
+            });
+        }
         const workouts = hist && hist.workouts ? hist.workouts : [];
         const todaysW = workouts.filter((w) => w.date === today());
         const vol = todaysW.reduce((a, w) => a + Number(w.total_volume || 0), 0);
@@ -3044,7 +3326,7 @@
             listHost.innerHTML = `
                 <div class="empty">
                     <div class="empty-title">No workouts in this range</div>
-                    <div class="empty-hint">Log a workout from the Next or Log tabs and it will appear here.</div>
+                    <div class="empty-hint">Start a workout from Plan or add an activity in Log.</div>
                 </div>
             `;
             return;
@@ -3073,11 +3355,13 @@
             return;
         }
 
+        const strengthOnly = merged.every(row => row.source === 'lifted');
         const shownLimit = state.historyShown || 40;
         visible.slice(0, shownLimit).forEach((w) => {
             const row = document.createElement('div');
             row.className = 'w-row';
             row.tabIndex = 0;
+            row.setAttribute('role', 'button');
             if (w.source === 'open_wearables') {
                 const title = w.activity_type || w.session_type || 'Workout';
                 const meta = [
@@ -3138,7 +3422,7 @@
                 row.innerHTML = `
                     <div class="w-date">${fmtDate(w.date)}</div>
                     <div>
-                        <div class="w-summary"><span class="src-tag src-lifted">STRENGTH</span>${escapeHtml(exNames || '—')}</div>
+                        <div class="w-summary">${strengthOnly ? '' : '<span class="src-tag src-lifted">Strength</span>'}${escapeHtml(exNames || '—')}</div>
                         <div class="w-meta">${w.total_sets || 0} sets · ${w.duration_minutes || 0} min${escapeHtml(sourceMeta)}</div>
                     </div>
                     <div class="w-volume">${fmtKilo(w.total_volume)} lbs</div>
@@ -3188,6 +3472,12 @@
             const key = historyFilterKey(w);
             counts.set(key, (counts.get(key) || 0) + 1);
         });
+        host.hidden = counts.size < 2;
+        if (host.hidden) {
+            state.historyTypeFilter = 'all';
+            host.innerHTML = '';
+            return;
+        }
         const keys = ['all'];
         if (counts.has('strength_training')) keys.push('strength_training');
         Array.from(counts.keys())
@@ -3202,6 +3492,7 @@
             const btn = document.createElement('button');
             btn.className = 'history-filter-chip' + (state.historyTypeFilter === key ? ' active' : '');
             btn.type = 'button';
+            btn.setAttribute('aria-pressed', String(state.historyTypeFilter === key));
             btn.dataset.filter = key;
             const count = key === 'all' ? items.length : counts.get(key);
             btn.innerHTML = `${escapeHtml(historyFilterLabel(key))}<span>${count || 0}</span>`;
@@ -3705,6 +3996,11 @@
         { label: 'Core',       muscles: ['core'] },
     ];
 
+    function hasMuscleRecord(info) {
+        return !!(info?.last_trained || info?.weekly_sets || info?.recent_soreness_note
+            || info?.fatigue_level && info.fatigue_level !== 'recovered');
+    }
+
     async function renderMuscleRecovery() {
         const data = await getMuscleFatigue();
         const host = $('muscle-recovery-groups');
@@ -3733,18 +4029,21 @@
             grid.className = 'mr-grid';
             visible.forEach((m) => {
                 const info = data[m] || {};
-                const level = info.fatigue_level || 'recovered';
+                const known = hasMuscleRecord(info);
+                const level = known ? info.fatigue_level || 'unknown' : 'unknown';
                 const lastTrained = info.last_trained ? fmtDate(info.last_trained) : 'no record';
                 const sets = info.weekly_sets || 0;
-                const readiness = info.readiness != null ? info.readiness : '—';
+                const readiness = known && info.readiness != null ? info.readiness : '—';
                 const cell = document.createElement('button');
                 cell.type = 'button';
                 cell.className = `mr-cell mr-${level}`;
-                cell.setAttribute('aria-label', `${capitalize(m)}: ${level}, readiness ${readiness} of 10`);
+                cell.setAttribute('aria-label', known
+                    ? `${capitalize(m)}, ${level}, estimated readiness ${readiness} of 10`
+                    : `${capitalize(m)}, no recent record`);
                 cell.innerHTML = `
                     <span class="mr-cell-row">
                         <span class="mr-name">${escapeHtml(capitalize(m))}</span>
-                        <span class="mr-readiness">${escapeHtml(String(readiness))}<span class="mr-readiness-max">/10</span></span>
+                        <span class="mr-readiness">${escapeHtml(String(readiness))}${known ? '<span class="mr-readiness-max">/10</span>' : ''}</span>
                     </span>
                     <span class="mr-meta">${sets} sets · ${escapeHtml(lastTrained)}</span>
                 `;
@@ -3756,7 +4055,7 @@
                 ];
                 if (info.recent_soreness_note) tipLines.push(`Note: ${info.recent_soreness_note}`);
                 if (info.recommendation) tipLines.push(info.recommendation);
-                cell.title = tipLines.join('\n');
+                cell.title = known ? tipLines.join('\n') : 'No recent training record';
                 cell.addEventListener('click', () => toggleMuscleRecoveryDetail(cell, m, info));
                 grid.appendChild(cell);
             });
@@ -3767,6 +4066,7 @@
         const counts = { recovered: 0, mild: 0, moderate: 0, high: 0, severe: 0 };
         let total = 0;
         Object.values(data).forEach((d) => {
+            if (!hasMuscleRecord(d)) return;
             const lvl = d && d.fatigue_level;
             if (lvl && counts[lvl] != null) { counts[lvl] += 1; total += 1; }
         });
@@ -3795,13 +4095,13 @@
         detail.dataset.muscle = muscle;
         const lastTrained = info.last_trained ? fmtDate(info.last_trained) : 'no record';
         const lines = [
-            { label: 'Recovery', value: info.fatigue_level || 'recovered' },
-            { label: 'Readiness', value: `${info.readiness ?? '—'}/10` },
+            { label: 'Recovery', value: hasMuscleRecord(info) ? info.fatigue_level || 'Unknown' : 'Not assessed' },
+            { label: 'Estimated readiness', value: hasMuscleRecord(info) && info.readiness != null ? `${info.readiness}/10` : '—' },
             { label: 'Weekly sets', value: String(info.weekly_sets || 0) },
             { label: 'Last trained', value: lastTrained },
         ];
         if (info.recent_soreness_note) lines.push({ label: 'Soreness note', value: info.recent_soreness_note });
-        if (info.recommendation) lines.push({ label: 'Coach', value: info.recommendation });
+        if (hasMuscleRecord(info) && info.recommendation) lines.push({ label: 'Coach', value: info.recommendation });
         detail.innerHTML = lines.map((l) => `<div class="mr-detail-row"><span class="mr-detail-k">${escapeHtml(l.label)}</span><span class="mr-detail-v">${escapeHtml(l.value)}</span></div>`).join('');
         cell.parentNode.appendChild(detail);
     }
@@ -4715,7 +5015,31 @@
     }
 
     // --- Logging actions -----------------------------------------
-    async function logCardio() {
+    async function submitActivity(kind, payload) {
+        const button = $('btn-log-' + kind);
+        const form = $('form-' + kind);
+        if (button.disabled || !form.reportValidity()) return;
+        button.disabled = true;
+        const name = kind === 'cardio' ? 'Cardio' : 'Recovery';
+        const result = $('log-result');
+        try {
+            result.textContent = 'Saving…';
+            await api('/api/add-' + kind, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+            });
+            result.textContent = name + ' logged for ' + fmtDate(payload.date) + '.';
+            toast(name + ' logged');
+            invalidateCaches();
+            prepareLog().catch(() => { result.textContent += ' Reopen Log to refresh the list.'; });
+        } catch {
+            result.textContent = 'Couldn’t save. Check your connection and try again.';
+            toast('Log failed', 'err');
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    function logCardio() {
         const payload = {
             date: $('cardio-date').value || today(),
             activity_type: $('cardio-type').value,
@@ -4724,18 +5048,10 @@
             intensity: Number($('cardio-intensity').value || 5),
             notes: $('cardio-notes').value || '',
         };
-        try {
-            await api('/api/add-cardio', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            toast('Cardio logged');
-            invalidateCaches();
-        } catch (e) { console.error(e); toast('Log failed', 'err'); }
+        return submitActivity('cardio', payload);
     }
 
-    async function logRecovery() {
+    function logRecovery() {
         const payload = {
             date: $('recovery-date').value || today(),
             recovery_type: $('recovery-type').value,
@@ -4743,15 +5059,7 @@
             temperature: Number($('recovery-temp').value) || null,
             notes: $('recovery-notes').value || '',
         };
-        try {
-            await api('/api/add-recovery', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            });
-            toast('Recovery logged');
-            invalidateCaches();
-        } catch (e) { console.error(e); toast('Log failed', 'err'); }
+        return submitActivity('recovery', payload);
     }
 
     function syncBodyLogValidation() {
@@ -5558,6 +5866,7 @@
             const progress = countActiveWorkoutProgress();
             const header = $('active-workout-progress');
             if (header) header.textContent = formatActiveWorkoutProgress(progress);
+            updateWorkoutSubmissionSummary();
             qsa('.set-row.set-row-next', body).forEach((r) => r.classList.remove('set-row-next'));
             if (progress.nextIncomplete) {
                 const sel = `.set-row[data-ex="${progress.nextIncomplete.exIdx}"][data-set="${progress.nextIncomplete.setIdx}"]`;
@@ -5566,7 +5875,7 @@
                     next.classList.add('set-row-next');
                     const justCompleted = !wasDone && ex.logged_sets[setIdx].done;
                     if (justCompleted && next !== row) {
-                        next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        next.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
                     }
                 }
             }
@@ -5638,6 +5947,64 @@
         cardio.notes = qs('textarea[data-cardio-field="notes"]', card).value;
         state.activeWorkout.dirty = true;
         saveActiveWorkoutDraft();
+        updateWorkoutSubmissionSummary();
+    }
+
+    // The open display has room for an exercise index beside the live set editor.
+    // It navigates the existing rows, so it never owns a second copy of a draft.
+    function renderExerciseIndex() {
+        const host = $('exercise-jump');
+        if (!host) return;
+        host.replaceChildren();
+        const body = $('active-workout-body');
+        qsa('.active-ex, .active-cardio', body).forEach(card => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            const name = document.createElement('span');
+            name.textContent = card.querySelector('h4')?.textContent || 'Cardio';
+            const count = document.createElement('span');
+            button.append(name, count);
+            button.addEventListener('click', () => {
+                const row = qs('.set-row-next', card) || card;
+                row.tabIndex = -1;
+                row.focus({ preventScroll: true });
+                row.scrollIntoView({ block: 'start', behavior: 'instant' });
+            });
+            host.appendChild(button);
+        });
+    }
+
+    function updateExerciseIndex() {
+        const host = $('exercise-jump');
+        if (!host) return;
+        const progress = countActiveWorkoutProgress();
+        const next = progress.nextIncomplete;
+        const exercises = state.activeWorkout.exercises;
+        const panel = $('next-set');
+        if (panel) {
+            panel.hidden = !progress.setsTotal;
+            const exercise = next && exercises[next.exIdx];
+            $('next-set-label').textContent = exercise ? `Up next · set ${next.setIdx + 1} of ${exercise.logged_sets.length}` : 'Session';
+            $('next-set-name').textContent = exercise ? exerciseName(exercise) : 'All sets checked';
+            $('next-set-target').textContent = exercise ? 'Target · ' + exerciseTargetText(exercise) : formatActiveWorkoutProgress(progress);
+            const track = $('session-track');
+            const sets = exercises.flatMap(ex => ex.logged_sets || []);
+            if (sets.length !== track.childElementCount) {
+                track.replaceChildren(...sets.map(() => document.createElement('span')));
+            }
+            sets.forEach((set, i) => {
+                track.children[i].classList.toggle('done', !!set.done);
+                track.children[i].classList.toggle('next', i + 1 === progress.nextIncompleteFlatIdx);
+            });
+        }
+        [...host.children].forEach((button, i) => {
+            const sets = state.activeWorkout.exercises[i]?.logged_sets;
+            const done = sets?.filter(set => set.done).length;
+            button.lastElementChild.textContent = sets ? `${done} / ${sets.length}` : state.activeWorkout.cardio?.completed ? 'Done' : '';
+            button.classList.toggle('done', sets ? done === sets.length : !!state.activeWorkout.cardio?.completed);
+            if (progress.nextIncomplete?.exIdx === i) button.setAttribute('aria-current', 'step');
+            else button.removeAttribute('aria-current');
+        });
     }
 
     function renderActiveWorkout() {
@@ -5658,8 +6025,7 @@
         state.activeWorkout.exercises.forEach((ex, i) => {
             const card = document.createElement('div');
             card.className = 'active-ex';
-            const sets = setCountForExercise(ex);
-            const reps = ex.target_reps || ex.reps || 10;
+            const name = exerciseName(ex);
             const target = exerciseTargetText(ex);
             let rowsHtml = '';
             ex.logged_sets.forEach((set, sidx) => {
@@ -5679,29 +6045,36 @@
                     && progress.nextIncomplete.exIdx === i
                     && progress.nextIncomplete.setIdx === sidx;
                 rowsHtml += `
-                    <div class="set-row${isNext ? ' set-row-next' : ''}" data-ex="${i}" data-set="${sidx}">
-                        <label>${sidx + 1}</label>
-                        <input type="number" placeholder="Weight" data-field="weight" inputmode="decimal" value="${escapeHtml(set.weight)}">
-                        <input type="number" placeholder="Reps" data-field="reps" inputmode="numeric" value="${escapeHtml(set.reps)}">
+                    <div class="set-row${isNext ? ' set-row-next' : ''}" data-ex="${i}" data-set="${sidx}"
+                         role="group" aria-label="${escapeHtml(name)}, set ${sidx + 1}">
+                        <span class="set-index">Set ${sidx + 1} <span class="set-next">Next</span></span>
+                        <label>
+                            <span>Weight (lb)</span>
+                            <input type="number" data-field="weight" inputmode="decimal" step="any" value="${escapeHtml(set.weight)}">
+                        </label>
+                        <label>
+                            <span>Reps</span>
+                            <input type="number" data-field="reps" inputmode="numeric" value="${escapeHtml(set.reps)}">
+                        </label>
                         <label class="set-rpe-cell${set.rpe_observed ? ' observed' : ''}">
                             <span>RPE ${rpeStateText(set.rpe_observed)}</span>
                             <input type="number" data-field="rpe" inputmode="decimal" min="1" max="10" step="0.5" value="${escapeHtml(set.rpe)}" aria-label="${rpeAriaLabel(sidx, set.rpe_observed)}">
                         </label>
-                        <label class="set-done-cell" aria-label="mark set done">
+                        <label class="set-done-cell">
+                            <span>Done</span>
                             <input type="checkbox" data-field="done"${set.done ? ' checked' : ''}>
                         </label>
-                        <input class="set-notes" type="text" placeholder="Set notes" data-field="notes" value="${escapeHtml(set.notes)}">
+                        <input class="set-notes" type="text" placeholder="Set notes" aria-label="Set ${sidx + 1} notes" data-field="notes" value="${escapeHtml(set.notes)}">
                     </div>
                 `;
             });
-            const name = exerciseName(ex);
             const muscle = exerciseMuscle(ex);
             const loadHint = exerciseLoadHint(ex);
             card.innerHTML = `
                 <div class="active-ex-head">
                     <div class="active-ex-main">
                         <h4>${escapeHtml(name)}</h4>
-                        <span class="active-ex-target">${target}</span>
+                        <span class="active-ex-target">${escapeHtml(target)}</span>
                     </div>
                     <div class="active-ex-actions">
                         <button class="ex-swap-btn active-swap-btn" type="button" title="Swap this exercise" aria-label="Swap ${escapeHtml(name)}">⇄</button>
@@ -5743,10 +6116,14 @@
                     <span>Completed recommended cardio</span>
                 </label>
                 <div class="active-cardio-grid">
-                    <input type="text" data-cardio-field="activity_type" value="${escapeHtml(cardio.activity_type)}" placeholder="Cardio type">
-                    <input type="number" data-cardio-field="duration_minutes" value="${escapeHtml(cardio.duration_minutes)}" placeholder="Minutes" inputmode="numeric">
+                    <label>Cardio type
+                        <input type="text" data-cardio-field="activity_type" value="${escapeHtml(cardio.activity_type)}">
+                    </label>
+                    <label>Minutes
+                        <input type="number" data-cardio-field="duration_minutes" value="${escapeHtml(cardio.duration_minutes)}" inputmode="numeric">
+                    </label>
                 </div>
-                <textarea data-cardio-field="notes" rows="2" placeholder="Cardio notes">${escapeHtml(cardio.notes)}</textarea>
+                <textarea data-cardio-field="notes" rows="2" placeholder="Cardio notes" aria-label="Cardio notes">${escapeHtml(cardio.notes)}</textarea>
             `;
             body.appendChild(card);
         }
@@ -5775,6 +6152,8 @@
         qsa('[data-cardio-field]', body).forEach((input) => {
             input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', updateActiveCardio);
         });
+        renderExerciseIndex();
+        updateWorkoutSubmissionSummary();
         if (state.activeWorkout.saveState) {
             setActiveWorkoutStatus(state.activeWorkout.saveState.message, state.activeWorkout.saveState.variant);
         } else {
@@ -5925,8 +6304,10 @@
     }
 
     function saveSyncQueue(queue) {
-        try { localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue || [])); } catch (e) {}
+        try { localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue || [])); }
+        catch { return false; }
         renderSyncBanner();
+        return true;
     }
 
     function enqueueOfflineWorkout(payload, initialStatus = 'pending') {
@@ -5949,13 +6330,41 @@
         } else {
             queue.push(entry);
         }
-        saveSyncQueue(queue);
-        return clientId;
+        return saveSyncQueue(queue) ? clientId : false;
     }
 
     function removeQueueEntry(clientId) {
         const queue = loadSyncQueue().filter((e) => e.client_workout_id !== clientId);
-        saveSyncQueue(queue);
+        return saveSyncQueue(queue);
+    }
+
+    function reviewMatchesWorkout(clientId) {
+        const active = state.activeWorkout;
+        return !!(clientId && active?.queuedForSyncReview && active.id === clientId);
+    }
+
+    function discardQueueEntry(clientId) {
+        const entry = loadSyncQueue().find(e => e.client_workout_id === clientId);
+        if (!entry) return;
+        const resume = reviewMatchesWorkout(clientId);
+        const confirm = resume || ['rejected', 'conflicted', 'auth_required'].includes(entry.last_status);
+        const question = resume ? 'Remove this attempt from the queue and keep editing the workout?'
+            : 'Discard this queued workout permanently?';
+        if (confirm && !window.confirm(question)) return;
+        if (!removeQueueEntry(clientId)) {
+            toast('Couldn’t update the queue. Try again.', 'err');
+            return;
+        }
+        if (resume) {
+            state.activeWorkout.queuedForSyncReview = false;
+            state.activeWorkout.saveState = null;
+            setActiveWorkoutStatus('');
+            saveActiveWorkoutDraft({ syncDom: false });
+            closeModal($('modal-sync-queue'));
+            $('btn-complete-workout')?.focus({ preventScroll: true });
+        }
+        renderSyncQueueModal();
+        toast(resume ? 'Workout ready to edit' : 'Workout discarded from queue');
     }
 
     function updateQueueEntry(clientId, fields) {
@@ -6021,7 +6430,15 @@
             const attemptedAt = new Date().toISOString();
             const attempts = (entry.attempts || 0) + 1;
             if (result.ok && (result.syncStatus === 'inserted' || result.syncStatus === 'already_synced')) {
-                removeQueueEntry(clientId);
+                if (!removeQueueEntry(clientId)) {
+                    return { ok: false, status: 'saved, but the local queue could not be cleared' };
+                }
+                if (reviewMatchesWorkout(clientId)) {
+                    $('modal-active').hidden = true;
+                    state.activeWorkout = null;
+                    clearActiveWorkoutDraft();
+                    clearAdjustIntent();
+                }
                 invalidateCaches();
                 if (state.currentTab === 'tab-history') loadTab('tab-history');
                 return { ok: true, status: result.syncStatus };
@@ -6112,16 +6529,18 @@
             const focusLabel = capitalize(String(focusRaw).replace(/_/g, ' '));
             const dateLabel = (entry.payload && entry.payload.date) ? fmtDate(entry.payload.date) : '—';
             const lastAttempt = entry.last_attempt_at ? fmtDateTime(entry.last_attempt_at) : 'never';
-            const reasonHtml = entry.reject_reason ? `<div class="sync-row-reason">${escapeHtml(entry.reject_reason)}</div>` : '';
+            const reason = reviewMatchesWorkout(entry.client_workout_id)
+                ? 'Retry this save or return to the workout to edit your sets.' : entry.reject_reason;
+            const reasonHtml = reason ? `<div class="sync-row-reason">${escapeHtml(reason)}</div>` : '';
             row.innerHTML = `
                 <div class="sync-row-head">
                     <span class="sync-row-title">${escapeHtml(focusLabel)} · ${escapeHtml(dateLabel)}</span>
                     <span class="sync-status-pill sync-status-${status}">${escapeHtml(statusLabels[status] || 'Pending')}</span>
                 </div>
-                <div class="sync-row-meta">${entry.attempts || 0} attempts · last attempt ${escapeHtml(lastAttempt)}</div>
+                <div class="sync-row-meta">${entry.attempts || 0} ${entry.attempts === 1 ? 'attempt' : 'attempts'} · last attempt ${escapeHtml(lastAttempt)}</div>
                 ${reasonHtml}
                 <div class="sync-row-actions">
-                    <button class="btn btn-ghost btn-sm" data-sync-discard="${escapeHtml(entry.client_workout_id)}" type="button">Discard</button>
+                    <button class="btn btn-ghost btn-sm" data-sync-discard="${escapeHtml(entry.client_workout_id)}" type="button">${reviewMatchesWorkout(entry.client_workout_id) ? 'Edit workout' : 'Discard'}</button>
                     <button class="btn btn-primary btn-sm" data-sync-retry="${escapeHtml(entry.client_workout_id)}" type="button">Retry</button>
                 </div>
             `;
@@ -6138,23 +6557,16 @@
             });
         });
         host.querySelectorAll('[data-sync-discard]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const clientId = btn.dataset.syncDiscard;
-                const entry = loadSyncQueue().find((e) => e.client_workout_id === clientId);
-                const needsConfirm = entry && ['rejected', 'conflicted', 'auth_required'].includes(entry.last_status);
-                if (needsConfirm && !window.confirm('Discard this queued workout permanently?')) return;
-                removeQueueEntry(clientId);
-                renderSyncQueueModal();
-                toast('Workout discarded from queue');
-            });
+            btn.addEventListener('click', () => discardQueueEntry(btn.dataset.syncDiscard));
         });
     }
 
-    async function completeWorkout() {
-        const aw = state.activeWorkout;
-        if (!aw) return;
-        setActiveWorkoutStatus('', '');
+    // Read the live rows for both the preview and Complete. Done filters each
+    // exercise independently. With no checks, its valid prefills also count.
+    function activeWorkoutSubmission(aw) {
         const exercises = [];
+        let totalSets = 0;
+        let uncheckedSets = 0;
         aw.exercises.forEach((ex, i) => {
             const rows = qsa(`.set-row[data-ex="${i}"]`, $('active-workout-body'));
             const sets = rows.map((r) => {
@@ -6178,6 +6590,8 @@
                 .filter((s) => s.reps > 0 && s.weight_lbs >= 0 && (!hasCheckedSets || s.done))
                 .map(({ done, ...s }) => s);
             if (completedSets.length) {
+                totalSets += completedSets.length;
+                if (!hasCheckedSets) uncheckedSets += completedSets.length;
                 const plannedTargetWeight = plannedTargetNumber(ex.target_weight, ex.target_weight_lbs);
                 const plannedTargetReps = plannedTargetNumber(ex.target_reps, ex.reps);
                 const plannedTargetSets = plannedTargetNumber(ex.target_sets, ex.sets);
@@ -6188,6 +6602,29 @@
                 exercises.push(exercisePayload);
             }
         });
+        return { exercises, totalSets, uncheckedSets };
+    }
+
+    function updateWorkoutSubmissionSummary() {
+        const el = $('active-workout-summary');
+        const aw = state.activeWorkout;
+        if (!el || !aw) return;
+        const { totalSets, uncheckedSets } = activeWorkoutSubmission(aw);
+        $('btn-complete-workout')?.classList?.toggle('all-prefilled', totalSets === uncheckedSets);
+        const unchecked = uncheckedSets ? ` (${uncheckedSets} unchecked)` : '';
+        const cardio = aw.cardio?.completed ? ' + cardio' : '';
+        const text = totalSets
+            ? `Will submit ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}${unchecked}${cardio}`
+            : 'Enter at least one valid set to finish.';
+        if (el.textContent !== text) el.textContent = text;
+        updateExerciseIndex();
+    }
+
+    async function completeWorkout() {
+        const aw = state.activeWorkout;
+        if (!aw || aw.queuedForSyncReview || $('btn-complete-workout')?.disabled) return;
+        setActiveWorkoutStatus('', '');
+        const { exercises, totalSets } = activeWorkoutSubmission(aw);
         if (!exercises.length) {
             const message = 'Validation failed: log at least one set before completing this workout.';
             aw.saveState = { message, variant: 'err' };
@@ -6218,7 +6655,6 @@
                 completed: Boolean(aw.cardio.completed),
             } : null,
         };
-        const totalSets = exercises.reduce((a, ex) => a + ex.sets.length, 0);
         const totalVolume = exercises.reduce((a, ex) => a + ex.sets.reduce((sa, s) => sa + Number(s.weight_lbs || 0) * Number(s.reps || 0), 0), 0);
         const summaryBase = {
             date: today(),
@@ -6230,8 +6666,15 @@
             cardio_completed: Boolean(aw.cardio && aw.cardio.completed),
         };
 
+        function queueAttempt(status) {
+            if (enqueueOfflineWorkout(completePayload, status) !== false) return true;
+            aw.saveState = { message: 'Couldn’t save on this device. Keep the workout open and retry.', variant: 'err' };
+            setActiveWorkoutStatus(aw.saveState.message, 'err');
+            return false;
+        }
+
         function settleQueued(reasonMsg) {
-            enqueueOfflineWorkout(completePayload, 'pending');
+            if (!queueAttempt('pending')) return;
             clearActiveWorkoutDraft();
             aw.saveState = { message: reasonMsg, variant: '' };
             setActiveWorkoutStatus(reasonMsg, '');
@@ -6246,7 +6689,7 @@
 
         if (!navigator.onLine) {
             settleQueued('Offline — queued for sync.');
-            if (btn) { btn.disabled = false; btn.textContent = 'Complete Workout'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Complete workout'; }
             return;
         }
 
@@ -6273,7 +6716,7 @@
                     return;
                 }
                 // Backend could not save it yet — enqueue so user can retry/discard.
-                enqueueOfflineWorkout(completePayload, result.syncStatus || 'rejected');
+                if (!queueAttempt(result.syncStatus || 'rejected')) return;
                 updateQueueEntry(clientWorkoutId, {
                     last_status: result.syncStatus || 'rejected',
                     last_attempt_at: new Date().toISOString(),
@@ -6289,7 +6732,7 @@
                 aw.queuedForSyncReview = true;
                 setActiveWorkoutStatus(msg, 'err');
                 clearActiveWorkoutDraft();
-                toast(result.syncStatus === 'conflicted' ? 'Sync conflict' : 'Workout queued for review', 'err');
+                $('btn-active-review-sync')?.focus?.({ preventScroll: true });
             }
         } catch (e) {
             console.error(e);
@@ -6297,7 +6740,7 @@
         } finally {
             if (btn) {
                 btn.disabled = false;
-                btn.textContent = 'Complete Workout';
+                btn.textContent = 'Complete workout';
             }
         }
     }
@@ -6794,6 +7237,8 @@
 
     // --- Init ----------------------------------------------------
     function wireEvents() {
+        wireNavigation();
+        wireDisplay();
         // Tab nav
         qsa('.tab-btn').forEach((btn) => {
             btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
@@ -6804,7 +7249,11 @@
         qsa('.seg-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const t = btn.getAttribute('data-log-type');
-                qsa('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+                qsa('.seg-btn').forEach((b) => {
+                    b.classList.toggle('active', b === btn);
+                    b.setAttribute('aria-pressed', String(b === btn));
+                });
+                if ($('log-result')) $('log-result').textContent = '';
                 qsa('.log-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${t}`));
             });
         });
@@ -6861,6 +7310,7 @@
         $('adjust-constraint') && $('adjust-constraint').addEventListener('input', () => { adjustPresetIntent = null; });
         $('btn-complete-workout') && $('btn-complete-workout').addEventListener('click', completeWorkout);
         $('sync-banner') && $('sync-banner').addEventListener('click', openSyncQueueModal);
+        $('btn-active-review-sync')?.addEventListener('click', openSyncQueueModal);
         $('btn-sync-retry-all') && $('btn-sync-retry-all').addEventListener('click', async () => {
             await flushSyncQueue();
             await renderSyncQueueModal();
@@ -6905,7 +7355,7 @@
     }
 
     function boot() {
-        renderGreeting();
+        renderDate();
         wireEvents();
         switchTabFromHash(true);
         window.addEventListener('hashchange', switchTabFromHash);

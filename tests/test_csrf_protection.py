@@ -203,8 +203,8 @@ def test_csrf_rollout_bumps_cached_asset_versions():
     index = Path("templates/index.html").read_text()
     service_worker = Path("static/js/sw.js").read_text()
 
-    assert "app-loader.js?v=20261030-w9" in index
-    assert "app.js?v=20261030-w9" in Path("static/js/app-loader.js").read_text()
-    assert "fitness-dashboard-v20261030-w9" in service_worker
+    assert "app-loader.js?v=20261231-duo" in index
+    assert "app.js?v=20261231-duo" in Path("static/js/app-loader.js").read_text()
+    assert "fitness-dashboard-v20261231-duo" in service_worker
     assert "self.skipWaiting()" in service_worker
     assert "self.clients.claim()" in service_worker

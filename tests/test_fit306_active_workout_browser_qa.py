@@ -136,6 +136,11 @@ def test_browser_executes_production_active_workout_states(tmp_path):
         )
         run("run-code", f"async (page) => {{ await page.addInitScript({init_script}); }}")
         run("goto", f"http://127.0.0.1:{port}/")  # same-origin so window.name survives
+        # Reuse the same synthetic session. The CLI can print a JS error and
+        # still exit zero, so require the marker returned after every check.
+        duo = run("run-code", (ROOT / "tests" / "duo_layout.js").read_text())
+        assert "### Error" not in duo and "Duo interaction verified" in duo.split("### Ran Playwright code")[0], duo
+
         for case in json.loads(MATRIX.read_text())["states"]:
             state_fixture = json.loads(json.dumps(fixture))
             state_fixture["auth_scope"] = auth_scope

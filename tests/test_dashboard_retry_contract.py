@@ -1,4 +1,6 @@
 import importlib
+import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -114,7 +116,7 @@ e.state.ouraSleepError = true;
 sandbox.__fitSet.paintDashboardFromState(() => {});
 sandbox.__fitSet.paintReadinessTrendChart(() => {});
 sandbox.__fitSet.paintVolumeChart(() => {});
-sandbox.__fitSet.getDashboard(async () => ({}));
+sandbox.__fitSet.getDashboard(async () => ({ next_workout: null }));
 sandbox.__fitSet.getOuraStatus(async () => ({ readiness: 82 }));
 sandbox.__fitSet.getReco(async () => null);
 sandbox.__fitSet.getOuraSleep(async () => null);
@@ -141,7 +143,7 @@ let renderCount = 0;
 sandbox.__fitSet.paintDashboardFromState(() => {});
 sandbox.__fitSet.paintReadinessTrendChart(() => {});
 sandbox.__fitSet.paintVolumeChart(() => {});
-sandbox.__fitSet.getDashboard(async () => ({}));
+sandbox.__fitSet.getDashboard(async () => ({ next_workout: null }));
 sandbox.__fitSet.getOuraStatus(() => ++renderCount === 1 ? oldOura.promise : Promise.resolve({ readiness: 84 }));
 sandbox.__fitSet.getReco(async () => null);
 sandbox.__fitSet.getOuraSleep(async () => null);
@@ -214,7 +216,7 @@ const originalOura = deferred();
 sandbox.__fitSet.paintDashboardFromState(() => {});
 sandbox.__fitSet.paintReadinessTrendChart(() => {});
 sandbox.__fitSet.paintVolumeChart(() => {});
-sandbox.__fitSet.getDashboard(async () => ({}));
+sandbox.__fitSet.getDashboard(async () => ({ next_workout: null }));
 sandbox.__fitSet.getOuraStatus(() => originalOura.promise);
 sandbox.__fitSet.getReco(async () => null);
 sandbox.__fitSet.getOuraSleep(async () => null);
@@ -251,7 +253,7 @@ let paints = 0;
 sandbox.__fitSet.paintDashboardFromState(() => { paints += 1; });
 sandbox.__fitSet.paintReadinessTrendChart(() => {});
 sandbox.__fitSet.paintVolumeChart(() => {});
-sandbox.__fitSet.getDashboard(async () => ({}));
+sandbox.__fitSet.getDashboard(async () => ({ next_workout: null }));
 sandbox.__fitSet.getOuraStatus(async () => ({}));
 sandbox.__fitSet.getReco(async () => ({}));
 sandbox.__fitSet.getOuraSleep(async () => ({}));
@@ -301,74 +303,179 @@ process.stdout.write(JSON.stringify(started));
     )
     assert output == {"focus": "strength", "exercises": [{"exercise": "Squat"}]}
 
-def test_next_workout_renders_plan_when_optional_copy_fetches_fail():
+# Use the IDs from the shipped Plan panel so a renamed or missing Retry button
+# fails these scenarios in the same way it would fail in the browser.
+_PLAN_SECTION = (ROOT / "templates" / "index.html").read_text().split('id="tab-workout"', 1)[1].split("</section>", 1)[0]
+_PLAN_IDS = re.findall(r' id="([^"]+)"', _PLAN_SECTION)
+_PLAN_DOM = "const planIds = " + json.dumps(_PLAN_IDS) + """;
+const el = sandbox.elements;
+function node() {
+  return {
+    textContent: '', hidden: true, children: [],
+    appendChild(child) { this.children.push(child); },
+    set innerHTML(value) { this.html = value; this.children = []; },
+    get innerHTML() { return this.html; },
+    querySelector() { return { addEventListener: (_, fn) => { this.swap = fn; } }; },
+    focus() { document.activeElement = this; },
+  };
+}
+planIds.forEach(id => { el[id] = node(); });
+document.createElement = node;
+e.state.currentTab = 'tab-workout';
+const title = () => el['nw-title'].textContent;
+const why = () => el['nw-why'].textContent;
+const settleExplanation = () => new Promise(resolve => setTimeout(resolve, 0));
+const retry = el['nw-retry'];
+const list = el['nw-exercise-list'];
+const actions = [el['btn-start-workout-2'], el['btn-adjust-plan-2']];
+const blocked = () => actions.every(btn => btn.disabled && btn.hidden);
+const staleDetailsCleared = () => !why() && !list.children.length && el['nw-cardio-card'].hidden
+  && !el['nw-cardio-title'].textContent && !el['nw-cardio-meta'].textContent && !el['nw-cardio-why'].textContent;
+const plan = {
+  id: 'plan-a', focus: 'lower_body', estimated_minutes: 45,
+  exercises: [{ exercise: 'Squat', muscle: 'quads', rpe_target: 6 }],
+  cardio: { type: 'Bike', duration_minutes: 10, reason: 'Easy finish' },
+};
+"""
+
+
+def test_next_workout_renders_plan_when_optional_copy_fetch_fails():
     output = run_app_js(
         ["renderNextWorkout", "state"],
-        """
-function node() { return { textContent: '', innerHTML: '', hidden: true, children: [], appendChild(child) { this.children.push(child); } }; }
-['nw-title', 'nw-sub', 'nw-duration', 'nw-rpe', 'nw-why', 'nw-exercise-list', 'nw-cardio-card'].forEach((id) => { sandbox.elements[id] = node(); });
-e.state.currentTab = 'tab-workout';
+        _PLAN_DOM + """
 sandbox.__fitSet.getNextWorkout(async () => ({ focus: 'strength', goal_name: 'build_strength', estimated_minutes: 45, exercises: [] }));
 sandbox.__fitSet.getReco(async () => { throw new Error('reco unavailable'); });
-sandbox.__fitSet.getSettings(async () => { throw new Error('settings unavailable'); });
 await e.renderNextWorkout();
-await Promise.resolve();
+await settleExplanation();
 process.stdout.write(JSON.stringify({
-  title: sandbox.elements['nw-title'].textContent,
-  duration: sandbox.elements['nw-duration'].textContent,
-  rpe: sandbox.elements['nw-rpe'].textContent,
-  why: sandbox.elements['nw-why'].textContent,
-  list: sandbox.elements['nw-exercise-list'].innerHTML,
+  title: title(), duration: el['nw-duration'].textContent, rpe: el['nw-rpe'].textContent,
+  why: why(), list: list.innerHTML, blocked: blocked(),
 }));
 """,
-        mocks=["getNextWorkout", "getReco", "getSettings"],
+        mocks=["getNextWorkout", "getReco"],
     )
     assert output == {
         "title": "Strength",
         "duration": "45 min",
         "rpe": "RPE —",
-        "why": "Your readiness is high and your plan optimizes strength while managing fatigue.",
-        "list": '<div class="empty">No exercises planned — rest day.</div>',
+        "why": "No explanation available.",
+        "list": '<div class="empty">No strength exercises planned.</div>',
+        "blocked": True,
     }
 
 
 def test_next_workout_drops_late_optional_copy_from_an_older_render():
     output = run_app_js(
         ["renderNextWorkout", "state"],
-        """
-function node() { return { textContent: '', innerHTML: '', hidden: true, children: [], appendChild(child) { this.children.push(child); } }; }
-function deferred() { let resolve; const promise = new Promise((ok) => { resolve = ok; }); return { promise, resolve }; }
-['nw-title', 'nw-sub', 'nw-duration', 'nw-rpe', 'nw-why', 'nw-exercise-list', 'nw-cardio-card'].forEach((id) => { sandbox.elements[id] = node(); });
-e.state.currentTab = 'tab-workout';
-const oldReco = deferred();
-const oldSettings = deferred();
-let planCall = 0;
-let recoCall = 0;
-let settingsCall = 0;
-sandbox.__fitSet.getNextWorkout(async () => (++planCall === 1
-  ? { focus: 'strength', exercises: [] }
-  : { focus: 'conditioning', exercises: [] }));
-sandbox.__fitSet.getReco(() => ++recoCall === 1 ? oldReco.promise : Promise.resolve({ reasoning: 'Current reasoning' }));
-sandbox.__fitSet.getSettings(() => ++settingsCall === 1 ? oldSettings.promise : Promise.resolve({ goal_details: { rpe_target: 7 } }));
+        _PLAN_DOM + """
+let resolveOld;
+const oldReco = new Promise(resolve => { resolveOld = resolve; });
+let calls = 0;
+sandbox.__fitSet.getNextWorkout(async () => ++calls === 1 ? plan : {
+  ...plan, focus: 'conditioning', rpe_range: { label: '6–7' },
+  exercises: [...plan.exercises, { exercise: 'Leg Press', rpe_target: 7 }],
+});
+sandbox.__fitSet.getReco(() => calls === 1 ? oldReco : Promise.resolve({ reasoning: 'Current reasoning' }));
+e.state.settings = { goal_details: { rpe_target: 10 } };
 await e.renderNextWorkout();
 await e.renderNextWorkout();
-await Promise.resolve();
-oldReco.resolve({ reasoning: 'Stale reasoning' });
-oldSettings.resolve({ goal_details: { rpe_target: 10 } });
-await Promise.resolve();
-process.stdout.write(JSON.stringify({
-  title: sandbox.elements['nw-title'].textContent,
-  why: sandbox.elements['nw-why'].textContent,
-  rpe: sandbox.elements['nw-rpe'].textContent,
-}));
+resolveOld({ reasoning: 'Stale reasoning' });
+await settleExplanation();
+process.stdout.write(JSON.stringify({ title: title(), why: why(), rpe: el['nw-rpe'].textContent }));
 """,
-        mocks=["getNextWorkout", "getReco", "getSettings"],
+        mocks=["getNextWorkout", "getReco"],
     )
-    assert output == {
-        "title": "Conditioning",
-        "why": "Current reasoning",
-        "rpe": "RPE 7",
-    }
+    assert output == {"title": "Conditioning", "why": "Current reasoning", "rpe": "RPE 6–7"}
+
+
+def test_plan_retry_after_offline_refresh_clears_stale_copy_and_restores_actions():
+    output = run_app_js(
+        ["renderNextWorkout", "state"],
+        _PLAN_DOM + """
+let respond = () => ({ next_workout: plan });
+let swapped;
+sandbox.__fitSet.openSwap((...args) => { swapped = args; });
+sandbox.__fitSet.api(async path => path === '/api/next-workout' ? respond() : { reasoning: 'Ready for squats' });
+await e.renderNextWorkout();
+await settleExplanation();
+const before = [title(), why(), el['nw-cardio-title'].textContent, list.children.length];
+respond = () => { throw new Error('offline'); };
+const refresh = e.renderNextWorkout();
+const loading = [title(), blocked(), retry.hidden, staleDetailsCleared()];
+await refresh;
+const failed = [title(), el['nw-sub'].textContent, blocked(), retry.hidden, staleDetailsCleared()];
+respond = () => ({ next_workout: { ...plan, id: 'plan-b', focus: 'strength', cardio: null } });
+const retrying = retry.onclick();
+const focused = document.activeElement === el['nw-title'];
+await retrying;
+list.children[0].swap();
+const recovered = [title(), el['nw-rpe'].textContent, retry.hidden,
+  actions.every(btn => !btn.hidden && !btn.disabled), el['nw-cardio-card'].hidden, swapped];
+respond = () => ({ next_workout: null });
+await e.renderNextWorkout();
+const rest = [title(), blocked(), retry.hidden, staleDetailsCleared()];
+process.stdout.write(JSON.stringify({ before, loading, failed, focused, recovered, rest }));
+""",
+        mocks=["api", "openSwap"],
+    )
+    assert output["before"] == ["Lower Body", "Ready for squats", "Bike", 1]
+    assert output["loading"] == ["Loading workout…", True, True, True]
+    assert output["failed"] == [
+        "Couldn’t load your plan", "Your last plan may be out of date. Retry before starting.", True, False, True,
+    ]
+    assert output["focused"]
+    assert output["recovered"] == ["Strength", "RPE 6", True, True, True, [0, "quads", "Squat"]]
+    assert output["rest"] == ["Rest Day", True, True, True]
+
+
+def test_failed_or_invalid_plan_is_retryable_without_a_cache_and_never_implies_rest():
+    output = run_app_js(
+        ["renderNextWorkout", "state"],
+        _PLAN_DOM + """
+const states = [];
+for (const response of [new Error('offline'), {}, { next_workout: { exercises: [null] } }]) {
+  sandbox.__fitSet.api(async () => {
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  await e.renderNextWorkout();
+  states.push([title(), el['nw-sub'].textContent, retry.hidden, blocked(), staleDetailsCleared()]);
+}
+process.stdout.write(JSON.stringify(states));
+""",
+        mocks=["api"],
+    )
+    assert output == [["Couldn’t load your plan", "Retry to check today’s workout.", False, True, True]] * 3
+
+
+def test_plan_rejects_superseded_requests_and_mismatched_explanations():
+    output = run_app_js(
+        ["renderNextWorkout", "invalidateCaches", "state"],
+        _PLAN_DOM + """
+const pending = [];
+sandbox.__fitSet.api(path => {
+  if (path === '/api/next-workout') return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  return Promise.resolve({ reasoning: 'Wrong plan', next_workout: { id: 'other-plan' } });
+});
+const earlier = e.renderNextWorkout();
+const failed = e.renderNextWorkout();
+const newest = e.renderNextWorkout();
+pending[2].resolve({ next_workout: plan });
+await newest;
+pending[0].resolve({ next_workout: null });
+pending[1].reject(new Error('offline'));
+await Promise.all([earlier, failed]);
+const active = [title(), why(), retry.hidden, list.children.length];
+const obsolete = e.renderNextWorkout();
+e.invalidateCaches();
+pending[3].resolve({ next_workout: plan });
+await obsolete;
+process.stdout.write(JSON.stringify({ active, obsolete: [title(), retry.hidden, blocked()] }));
+""",
+        mocks=["api"],
+    )
+    assert output["active"] == ["Lower Body", "No explanation available.", True, 1]
+    assert output["obsolete"] == ["Couldn’t load your plan", False, True]
 
 
 def test_invalidate_caches_clears_dashboard_and_workout_state():
@@ -412,9 +519,9 @@ def test_fit233_adaptation_release_assets_and_reload_contract():
     app_py = (ROOT / "app.py").read_text()
     auth_py = (ROOT / "auth.py").read_text()
 
-    assert "app-loader.js?v=20261030-w9" in template
-    assert "app.js?v=20261030-w9" in loader
-    assert "fitness-dashboard-v20261030-w9" in sw
+    assert "app-loader.js?v=20261231-duo" in template
+    assert "app.js?v=20261231-duo" in loader
+    assert "fitness-dashboard-v20261231-duo" in sw
     assert "const STATIC_ASSETS" not in sw
     assert "cache.addAll" not in sw
     assert "caches.keys()" in sw
@@ -433,11 +540,11 @@ def test_fit233_adaptation_release_assets_and_reload_contract():
 def test_fit233_dashboard_shell_defers_heavy_bundle():
     template = (ROOT / "templates" / "index.html").read_text()
     loader = (ROOT / "static" / "js" / "app-loader.js").read_text()
-    assert "app-loader.js?v=20261030-w9" in template
+    assert "app-loader.js?v=20261231-duo" in template
     assert '<script src="/static/js/app.js' not in template
     assert "document.addEventListener('DOMContentLoaded', loadAppBundle, { once: true });" in loader
     assert "window.addEventListener('load', loadAppBundle" not in loader
-    assert "script.src = '/static/js/app.js?v=20261030-w9';" in loader
+    assert "script.src = '/static/js/app.js?v=20261231-duo';" in loader
     assert "script.async = true;" in loader
 
 
@@ -517,9 +624,9 @@ def test_dashboard_release_assets_and_reload_contract_remain_stable():
     assert '"day": day' in fingerprint_py
     assert '"wearable_facts": [' in fingerprint_py and '"weather": {' in fingerprint_py
     assert '"open_wearables": {' in fingerprint_py and '"apple_health": {' not in fingerprint_py
-    assert "app-loader.js?v=20261030-w9" in template
-    assert "app.js?v=20261030-w9" in loader
-    assert "fitness-dashboard-v20261030-w9" in sw
+    assert "app-loader.js?v=20261231-duo" in template
+    assert "app.js?v=20261231-duo" in loader
+    assert "fitness-dashboard-v20261231-duo" in sw
     assert "current_user.is_authenticated" in auth_py
     assert 'request.args.get("next")' in auth_py
     assert 'next_page.startswith("//")' in auth_py
@@ -587,9 +694,9 @@ process.stdout.write(JSON.stringify(calls));
 def test_dashboard_shell_loads_heavy_app_bundle_when_dom_is_ready():
     template = (ROOT / "templates" / "index.html").read_text()
     loader = (ROOT / "static" / "js" / "app-loader.js").read_text()
-    assert "app-loader.js?v=20261030-w9" in template
+    assert "app-loader.js?v=20261231-duo" in template
     assert '<script src="/static/js/app.js' not in template
     assert "document.addEventListener('DOMContentLoaded', loadAppBundle, { once: true });" in loader
     assert "window.addEventListener('load', loadAppBundle" not in loader
-    assert "script.src = '/static/js/app.js?v=20261030-w9';" in loader
+    assert "script.src = '/static/js/app.js?v=20261231-duo';" in loader
     assert "script.async = true;" in loader

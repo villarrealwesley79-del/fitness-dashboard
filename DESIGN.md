@@ -1,68 +1,75 @@
 ---
-version: 1
-name: Fitness — Daily Rhythm
-description: The app's visual system (PER-1234). Adapted from an analysis of Oura's design language — warm paper, white cards, ink text, one action blue — trimmed to the tokens the app actually uses, with system fonts in place of the proprietary faces.
-
+version: 2
+name: Fitness
+description: A training instrument for the iPhone Duo cover, open display and tabletop, with the same controls on other screens.
 colors:
-  paper: "#f7f1e8"      # page canvas, header
-  card: "#ffffff"       # cards, sheets, fields, nav
-  ink: "#1c1b1a"        # primary text, primary (non-workout) buttons, selection, focus ring
-  stone: "#4a4741"      # secondary text, axis labels
-  forest: "#224228"     # trend lines and bars
-  action: "#2a72de"     # Start Workout / Complete Workout only
-  hairline: "#e1dcd3"   # card borders, dividers, gridlines
-  rule: "#cfc7ba"       # field and secondary-button outlines
-  tint: "#efe7da"       # quiet selected surface
-  good: "#2b6a3c"       # fresh / up / ok
-  warn: "#7a4f00"       # stale-ish / caution / retry
-  error: "#b42d1a"      # source #e33a22 darkened to pass AA on white and paper
-
-typography:
-  display:    { fontFamily: "Georgia, serif", fontSize: 34px (40px from 640px), fontWeight: 400 }   # greeting only
-  title:      { fontFamily: "Georgia, serif", fontSize: 30px, fontWeight: 400 }                    # tab titles
-  card-title: { fontFamily: sans, fontSize: 16px, fontWeight: 700 }
-  body:       { fontFamily: sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.45 }
-  small:      { fontFamily: sans, fontSize: 12–13px }                                               # sources, meta
-  sans: '"Helvetica Neue", Helvetica, Arial, system-ui, sans-serif'
-
-spacing: { base: 8px, scale: [4, 8, 12, 16, 24, 32] }
-
-rounded:
-  card: 24px
-  card-sm: 16px      # glance and metric tiles
-  tag: 8px           # non-interactive labels (tags, chips, freshness)
-  button: 999px      # functional buttons only
+  paper: "#f2f4f3"
+  card: "#ffffff"
+  ink: "#151b1e"
+  stone: "#505d62"
+  forest: "#096e69"
+  action: "#ff773f"
+  signal: "#ff672a"
+  signal-ink: "#b63a08"
+  hairline: "#dce2df"
+  good: "#11684d"
+  warn: "#805009"
+  error: "#aa2c28"
 ---
 
-# Daily Rhythm
+# Fitness
 
-A warm training journal: a serif greeting gives character; clean sans-serif numbers on white cards over a cream canvas keep today's decision easy to scan.
-
-## Rules
-
-- **Flat.** No gradients, glow, blur, gradient text or elevation shadows. Cards separate from the canvas by a 1px hairline.
-- **One blue.** `action` is reserved for the primary workout action (Start Workout, Complete Workout). Every other primary button is ink. Blue is never used for text (it is 4.1:1 on paper).
-- **Pills are buttons.** Only functional buttons get the full radius. Tags, freshness chips and badges use 8px corners.
-- **Sentence case.** No uppercase transforms or wide tracking. Acronyms (HRV, RPE) stay as they are.
-- **Status by word and colour.** good / warn / error colours always sit beside words; tints are the same hue at 8% with a 35–40% line.
-- **Charts.** Trend lines and bars are forest; gridlines hairline; axis text stone; no area fills. The readiness gauge keeps three bands (good, `#9a6a00`, error), each at least 3:1 on white. Chart colours are applied from CSS over the SVG attributes app.js sets.
-- **Focus.** A 2px ink outline with a 2px offset on `:focus-visible` everywhere. `html` scroll padding keeps focused controls above the fixed nav.
-- **Targets.** Buttons, fields, selects and summaries are at least 44px tall; primary buttons 48px.
-- **Motion.** Short colour transitions only; `prefers-reduced-motion` turns transitions and animations off.
-- **Theme.** Light only. The old dark theme was replaced, not kept as a variant.
+The first question is what to train today. Put the actual session name, duration,
+target effort, cautions and Start together. A machined weight plate identifies a
+strength plan. Leave it out when there are no lifts. Use the same graduation marks
+on the readiness dial and in the live set tracker.
 
 ## Layout
 
-- Phone first: 16px gutters, 24px card padding, 16px between cards. Content column max 560px, centred on desktop.
-- Bottom nav: eight word-only destinations on white, the current one in bold ink with a 2px ink underline.
+- The cover shows Today, Plan, Vitals, Log and More. History, Body, Stats and
+  Settings open from More. Weight, Vitals and View plan also open their matching views.
+- At 640–1099 CSS pixels, keep one DOM tree and split the task and supporting
+  information across two panes. Reserve at least 18px on each side of the crease
+  in addition to any measured gap. Size the field grid from the exercise width.
+- When the browser reports two usable segments, use their edges. Otherwise the
+  Flex switch stacks two scrollable panes. Width alone cannot distinguish a bent
+  display. Reset the manual choice on rotation or closing the phone. Keep edits
+  and selection in place through height changes.
+- For short windows move Start alongside or ahead of details. Protect the four
+  safe areas. A visible keyboard takes priority over fixed navigation and footers.
+- At 1100px and up the eight sections share a left navigation rail.
 
-## Contrast (WCAG, solid tokens)
+## Presentation
 
-| Pair | Ratio |
-|---|---|
-| ink on paper / card | 15.3 / 17.2 |
-| stone on paper / card | 8.2 / 9.3 |
-| white on action | 4.61 |
-| error on paper / card | 5.6 / 6.3 |
-| good on paper / card | 5.8 / 6.5 |
-| warn on paper / card | 6.4 / 7.1 |
+Use the system sans serif with tabular numerals, a tight bold workout title,
+12–14px supporting text, 16px inputs and small monospaced exercise indices.
+Group related readings with rules. Use 18px outer corners and 12px controls.
+A white surface should communicate a group. Avoid a new card for every value.
+
+Use orange with dark text for primary workout actions, graphite for ordinary
+actions, and teal for charts and drill-down links. Reserve texture for the Flex
+switch and the equipment illustration. Keep visible focus, control names,
+44px targets and reduced motion. Status always includes words.
+
+## Trust and interaction
+
+- Readiness is an estimate out of 100. Confidence uses the supplied category.
+  Missing readings have no progress fill. Older activity shows the observation
+  date. Keep the sync check separate from the dates of measurements and identify
+  any additional source that constrained the plan.
+- Paint available sections as they resolve. A failed plan gets Retry. Only a
+  confirmed empty schedule can say Rest day.
+- Targets and logged RPE are different. Set progress counts check marks. The
+  submission preview counts what Complete will actually send, including
+  unchecked prefills when an exercise has no checked sets.
+- During sync review, only one copy of the workout is editable. Returning a
+  queued workout to the editor restores draft saving. A successful retry
+  retires the matching form. Keep the editor open on a failed local write.
+
+## Regression checks
+
+Use synthetic accounts. Run the repository checks in AGENTS.md. The FIT-306
+browser session runs tests/duo_layout.js against the production page before the
+workout-state matrix. Compare the cover at 466×678, both 951×669 and 669×951
+open layouts, a shortened window, a small phone and desktop. Check real control
+hit targets, rotation during editing, error recovery and the resulting History row.

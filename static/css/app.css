@@ -1,38 +1,8 @@
-.reco-source-strip {
-    margin-top: 14px;
-    padding-top: 14px;
-    border-top: 1px solid var(--hairline);
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-}
-
-.reco-source-actions {
-    display: inline-flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-}
-
-.reco-source-copy {
-    min-width: 0;
-    flex: 1;
-}
-
-.reco-source-eyebrow,
 .reco-source-drawer-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0;
     color: var(--fg-dimmer);
-}
-
-.reco-source-summary {
-    margin-top: 4px;
-    color: var(--fg-1);
-    font-size: 13px;
-    line-height: 1.45;
 }
 
 .reco-source-note {
@@ -110,7 +80,7 @@
 }
 
 #modal-open-wearables-setup .modal-body {
-    padding-bottom: 96px;
+    padding-bottom: 18px;
 }
 
 .ow-intake-body {
@@ -208,7 +178,7 @@
     border-radius: 10px;
     background: var(--tint);
     color: var(--fg-1);
-    min-height: 40px;
+    min-height: 44px;
     padding: 9px 10px;
     font-weight: 700;
     text-align: left;
@@ -239,7 +209,7 @@
     content: attr(data-status-label);
     display: block;
     color: var(--warn);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     margin-top: 3px;
 }
@@ -316,7 +286,7 @@
 
 .open-wearables-setup-field span {
     color: var(--fg-dim);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -346,7 +316,7 @@
 .open-wearables-setup-list code,
 .ow-intake-status code {
     color: var(--fg-0);
-    font-size: 11px;
+    font-size: 12px;
     overflow-wrap: anywhere;
 }
 
@@ -357,20 +327,6 @@
 }
 
 @media (max-width: 640px) {
-    .reco-source-strip {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .reco-source-actions {
-        width: 100%;
-        justify-content: flex-start;
-    }
-
-    .reco-source-actions .btn {
-        flex: 1;
-    }
-
     .settings-row-control-stack {
         width: 100%;
         align-items: stretch;

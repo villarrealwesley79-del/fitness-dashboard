@@ -3,29 +3,37 @@
 from js_runtime import run_app_js
 
 
-def test_vitals_render_clears_stale_hr_zone_when_heart_rate_is_missing():
+def test_vitals_render_uses_observed_averages_and_clears_stale_heart_rate():
     output = run_app_js(
         ["renderVitals"],
         """
 const ids = [
-  'v-rhr', 'v-hrv', 'v-hr-zone', 'v-hr-zone-sub', 'v-temp', 'v-temp-delta',
-  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-total-cal',
-  'v-total-cal-goal', 'v-active-min', 'v-active-min-goal', 'spark-steps',
+  'v-rhr', 'v-hrv', 'v-rhr-week', 'v-rhr-week-sub', 'v-temp', 'v-temp-delta',
+  'v-steps', 'v-steps-goal', 'v-active-cal', 'v-active-cal-goal', 'v-steps-week',
+  'v-steps-week-sub', 'v-active-min', 'v-active-min-goal', 'spark-steps',
   'spark-active-min', 'spark-sleep', 'v-sleep-dur', 'v-sleep-dur-sub',
   'v-sleep-score', 'v-sleep-score-sub', 'v-weight', 'v-bf', 'v-weight-delta',
   'v-bf-delta', 'v-rhr-delta', 'v-hrv-delta',
 ];
 ids.forEach((id) => { sandbox.elements[id] = { textContent: 'stale', className: '' }; });
-sandbox.__fitSet.getVitals(async () => ({}));
-sandbox.__fitSet.getOuraStatus(async () => ({}));
+let vitals = { heart_rate: {trend_7d: [{resting:57}, {resting:null}, {resting:61}]}, activity: {steps_avg_7d:6700} };
+let wearable = { resting_hr:56, temperature_deviation:-0.24, active_calories:115 };
+sandbox.__fitSet.getVitals(async () => vitals);
+sandbox.__fitSet.getOuraStatus(async () => wearable);
 sandbox.__fitSet.getOuraSleep(async () => ({}));
 sandbox.__fitSet.getBody(async () => ({ history: [] }));
 sandbox.__fitSet.getOuraTrends(async () => ({ series: [] }));
 sandbox.__fitSet.sparkline(() => {});
 await e.renderVitals();
+const previous = ['v-rhr-week','v-rhr-week-sub','v-steps-week','v-temp'].map(id => sandbox.elements[id].textContent);
+vitals = {}; wearable = {};
+await e.renderVitals();
 process.stdout.write(JSON.stringify({
-  zone: sandbox.elements['v-hr-zone'].textContent,
-  subtitle: sandbox.elements['v-hr-zone-sub'].textContent,
+  average: sandbox.elements['v-rhr-week'].textContent,
+  subtitle: sandbox.elements['v-rhr-week-sub'].textContent,
+  steps: sandbox.elements['v-steps-week'].textContent,
+  temp: sandbox.elements['v-temp'].textContent,
+  previous,
 }));
 """,
         mocks=[
@@ -34,7 +42,10 @@ process.stdout.write(JSON.stringify({
         ],
     )
 
-    assert output == {"zone": "--", "subtitle": ""}
+    assert output == {
+        "previous": [59, "Daily average", "6,700", "-0.24"],
+        "average": "—", "subtitle": "No readings", "steps": "--", "temp": "—",
+    }
 
 
 def test_api_merges_caller_headers_with_csrf_and_same_origin_credentials():
@@ -380,7 +391,7 @@ const scopeResult = { ok: true, status: 'ready', scope: 'user:owner' };
 const settled = [];
 sandbox.addEventListener = () => {};
 sandbox.setInterval = () => 1;
-sandbox.__fitSet.renderGreeting(() => {});
+sandbox.__fitSet.renderDate(() => {});
 sandbox.__fitSet.wireEvents(() => {});
 sandbox.__fitSet.switchTabFromHash(() => {});
 sandbox.__fitSet.renderSyncBanner(() => {});
@@ -394,7 +405,7 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 process.stdout.write(JSON.stringify(settled));
 """,
         mocks=[
-            "renderGreeting", "wireEvents", "switchTabFromHash",
+            "renderDate", "wireEvents", "switchTabFromHash",
             "renderSyncBanner", "registerServiceWorker",
             "refreshAuthScope", "settleActiveWorkoutDraftAfterAuthScope",
             "scheduleAuthScopeRetry", "flushSyncQueue",
