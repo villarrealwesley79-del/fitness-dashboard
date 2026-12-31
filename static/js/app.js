@@ -443,7 +443,7 @@
             duration.getAnimations().forEach(a => a.cancel());
             duration.textContent = text;
             duration.classList.toggle('missing', night.minutes == null);
-            if (change && selected != null && !slider.matches(':focus-visible')
+            if (change && selected != null && slider.dataset.pointer
                 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 duration.animate([{ transform: `translateY(${index > selected ? 25 : -25}%)`, opacity: .6 },
                     { transform: 'none', opacity: 1 }], { duration: 145, easing: 'cubic-bezier(.23,1,.32,1)' });
@@ -852,7 +852,7 @@
             root.style.setProperty('--split-end', splitEnd);
             flex.hidden = measured;
             flex.setAttribute('aria-checked', String(posture === 'flex'));
-            if (focused?.matches('#sleep-night:focus-visible')) {
+            if (focused?.matches('#sleep-night:focus-visible') && !focused.dataset.pointer) {
                 const box = focused.getBoundingClientRect();
                 const pane = focused.closest('.view-pane').getBoundingClientRect();
                 const dock = $('dock').getBoundingClientRect();
@@ -870,6 +870,12 @@
         function schedule() {
             if (!frame) frame = requestAnimationFrame(layout);
         }
+        // A range can retain :focus-visible when switching from keys to a tap.
+        // Only follow keyboard focus on resize, never a past drag after scrolling away.
+        const night = $('sleep-night');
+        night?.addEventListener('pointerdown', () => { night.dataset.pointer = 'true'; });
+        night?.addEventListener('blur', () => { delete night.dataset.pointer; });
+        night?.addEventListener('keydown', () => { delete night.dataset.pointer; schedule(); });
         flex.addEventListener('click', () => {
             manualWidth = manualWidth ? 0 : window.innerWidth;
             layout();

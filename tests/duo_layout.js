@@ -31,6 +31,8 @@ async (page) => {
     await slider.press('Home');
     await read('Mar 4, 7h 5m');
     await slider.press('End');
+    await size(382, 580);
+    await visible('#sleep-night');
     await slider.click({ position: { x: (await slider.boundingBox()).width * 4.5 / 7, y: 26 } });
     await read('Mar 8, 7h 43m');
     await page.evaluate(() => window.scrollTo(0, 0));
