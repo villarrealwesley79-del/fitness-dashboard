@@ -9,10 +9,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Fitness Dashboard</title>
     <link rel="icon" href="/static/icons/fitness.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="/static/icons/icon-192.png?v=20261231-bits">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png?v=20261231-finish">
     <link rel="manifest" href="/manifest.json">
-    <link rel="stylesheet" href="/static/css/style.css?v=20261231-bits">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261231-bits">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261231-finish">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261231-finish">
 </head>
 <body>
     {{ symbols() }}
@@ -1079,18 +1079,19 @@
             </div>
             <div class="modal-body">
                 <div class="saved-hero">
+                    {% include "_finish_plate.html" %}
                     <svg class="saved-check" viewBox="0 0 52 52" width="52" height="52" fill="none"
                          stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="26" cy="26" r="24.5"/>
                         <path class="saved-tick" d="M15 26l7 7 15-15" pathLength="1" stroke-width="3.25"/>
                         <path class="saved-clock" d="M26 12v14l9 5"/>
-                        <path class="saved-sparks" d="M26 -3v-8 M46.5 5.5l5.6 -5.6 M55 26h8 M46.5 46.5l5.6 5.6
-                            M26 55v8 M5.5 46.5l-5.6 5.6 M-3 26h-8 M5.5 5.5l-5.6 -5.6" stroke-dasharray="8 10"/>
                     </svg>
-                    <div class="saved-title" id="saved-title">Logged.</div>
+                    <div class="saved-title" id="saved-title"></div>
                     <div class="saved-sub" id="saved-sub">—</div>
                 </div>
                 <div id="saved-stats" class="saved-stats"></div>
+                <div id="saved-records" class="saved-records" hidden></div>
+                <div id="saved-sets-detail" hidden></div>
                 <div id="saved-adherence" class="saved-adherence" hidden></div>
                 <div id="saved-queued-note" class="saved-queued-note" hidden></div>
             </div>
@@ -1123,6 +1124,6 @@
 
     <div id="toast-host" role="status" aria-live="polite" class="toast-host"></div>
 
-    <script src="/static/js/app-loader.js?v=20261231-bits"></script>
+    <script src="/static/js/app-loader.js?v=20261231-finish"></script>
 </body>
 </html>

@@ -816,6 +816,42 @@
         const duo = window.matchMedia('(min-width: 640px) and (max-width: 1099px)');
         let manualWidth = 0;
         let frame;
+        let lastLayout;
+        let workoutField;
+        const editor = $('active-workout-body');
+        // Touching a checkbox needn't focus it in WebKit. Keep the exact field,
+        // including corrections, only until the user moves on or scrolls away.
+        const trackField = e => {
+            workoutField = e.target.closest('.set-row input, [data-cardio-field]');
+        };
+        editor.addEventListener('focusin', trackField);
+        editor.addEventListener('input', trackField);
+        const letGo = () => { workoutField = null; };
+        for (const type of ['wheel', 'touchmove', 'pointerdown']) {
+            editor.addEventListener(type, letGo, { passive: true });
+        }
+        editor.addEventListener('keydown', e => {
+            if (e.key === 'PageUp' || e.key === 'PageDown') letGo();
+        });
+        function keepWorkoutFieldVisible() {
+            if (!workoutField?.isConnected || $('modal-active').hidden) return;
+            const pane = getComputedStyle(editor).overflowY === 'visible'
+                ? editor.closest('.modal-sheet') : editor;
+            const bounds = pane.getBoundingClientRect();
+            const progress = $('active-workout-progress');
+            const top = Math.max(bounds.top, progress?.getBoundingClientRect().bottom || 0);
+            const box = workoutField.getBoundingClientRect();
+            // On the first set, retain the lift name and target with the input
+            // when they fit together above the keyboard or below a hinge.
+            const card = workoutField.closest('.set-row[data-set="0"]')?.closest('.active-ex');
+            const start = card?.getBoundingClientRect().top;
+            if (card && box.bottom - start + 16 <= bounds.bottom - top
+                && (start < top || box.bottom > bounds.bottom)) {
+                pane.scrollTop += start - top - 8;
+            } else if (box.top < top || box.bottom > bounds.bottom) {
+                pane.scrollTop += (box.top + box.bottom - top - bounds.bottom) / 2;
+            }
+        }
         function layout() {
             frame = 0;
             const focused = document.activeElement;
@@ -852,6 +888,13 @@
             root.style.setProperty('--split-end', splitEnd);
             flex.hidden = measured;
             flex.setAttribute('aria-checked', String(posture === 'flex'));
+            // Reflow only. A check, a focus change or a draft update must never
+            // navigate to a different set or fight an intentional scroll.
+            const layoutKey = [window.innerWidth, window.innerHeight, posture, splitStart, splitEnd, !!keyboard].join('/');
+            if (lastLayout !== layoutKey) {
+                lastLayout = layoutKey;
+                keepWorkoutFieldVisible();
+            }
             if (focused?.matches('#sleep-night:focus-visible') && !focused.dataset.pointer) {
                 const box = focused.getBoundingClientRect();
                 const pane = focused.closest('.view-pane').getBoundingClientRect();
@@ -5768,6 +5811,8 @@
         const existing = state.activeWorkout;
         state.activeWorkout = {
             id: (existing && existing.id) || nw.workout_id || newWorkoutId(nw.id),
+            startedOn: existing ? existing.startedOn : today(),
+            submitAttempted: !!existing?.submitAttempted,
             recommendation_id: nw.id || (existing && existing.recommendation_id) || null,
             focus: nw.focus || nw.goal_name || (existing && existing.focus) || 'Workout',
             auth_scope: String(nw.auth_scope || (existing && existing.auth_scope) || currentActiveWorkoutDraftScope() || '').trim(),
@@ -5961,6 +6006,8 @@
         });
         state.activeWorkout = {
             id: existing.id || nw.workout_id || newWorkoutId(nw.id),
+            startedOn: existing.startedOn,
+            submitAttempted: existing.submitAttempted,
             recommendation_id: nw.id || existing.recommendation_id || null,
             focus: nw.focus || nw.goal_name || existing.focus || 'Workout',
             auth_scope: String(nw.auth_scope || existing.auth_scope || currentActiveWorkoutDraftScope() || '').trim(),
@@ -6013,7 +6060,7 @@
         };
     }
 
-    function updateLoggedSetFromRow(row, { rpeObserved = null } = {}) {
+    function updateLoggedSetFromRow(row, { rpeObserved = null, pointerCheck = false } = {}) {
         const exIdx = Number(row.dataset.ex);
         const setIdx = Number(row.dataset.set);
         const ex = state.activeWorkout && state.activeWorkout.exercises && state.activeWorkout.exercises[exIdx];
@@ -6034,28 +6081,20 @@
         };
         state.activeWorkout.dirty = true;
         saveActiveWorkoutDraft();
-        // FIT-108: keep the sticky progress header in sync after every input
-        // change. Also re-target the "next incomplete" highlight and, when
-        // the user just flipped a set to done, scroll the next incomplete
-        // row into view so the focus follows the workout.
+        // Move the next-set marker without pulling the user away from this row.
         const body = $('active-workout-body');
         if (body) {
             const progress = countActiveWorkoutProgress();
             const header = $('active-workout-progress');
             if (header) header.textContent = formatActiveWorkoutProgress(progress);
             updateWorkoutSubmissionSummary();
+            if (pointerCheck && !wasDone && ex.logged_sets[setIdx].done) {
+                row.closest('.lift-complete')?.classList.add('lift-celebrate');
+            }
             qsa('.set-row.set-row-next', body).forEach((r) => r.classList.remove('set-row-next'));
             if (progress.nextIncomplete) {
                 const sel = `.set-row[data-ex="${progress.nextIncomplete.exIdx}"][data-set="${progress.nextIncomplete.setIdx}"]`;
-                const next = body.querySelector(sel);
-                if (next) {
-                    next.classList.add('set-row-next');
-                    const justCompleted = !wasDone && ex.logged_sets[setIdx].done;
-                    const keyboard = row.querySelector('input[data-field="done"]')?.matches?.(':focus-visible');
-                    if (justCompleted && next !== row && !keyboard) {
-                        next.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
-                    }
-                }
+                body.querySelector(sel)?.classList.add('set-row-next');
             }
         }
     }
@@ -6064,12 +6103,7 @@
     // the first incomplete set so the sticky header + next-row highlight
     // can stay accurate as the user logs sets. Returns 0/0 when there is
     // no active workout so the caller can render a neutral state.
-    // FIT-108 (Codex audit): track the 1-indexed flat position of the
-    // next incomplete row so the "Set N of M" header always agrees with
-    // the highlighted .set-row-next, even if the user toggles sets out
-    // of order. Pure setsDone-based math would diverge from the highlight
-    // (e.g. checking set 3 before set 1 would show "Set 2 of M" while
-    // the accent still points at set 1).
+    // The next unchecked position and the number checked can diverge.
     function countActiveWorkoutProgress() {
         const aw = state.activeWorkout;
         const out = {
@@ -6104,15 +6138,11 @@
 
     function formatActiveWorkoutProgress(p) {
         if (!p || !p.setsTotal) return 'No sets yet';
-        // FIT-108 (Codex audit): derive "Set N" from the next-incomplete
-        // row's flat index, not from setsDone, so the header agrees with
-        // the highlight even under out-of-order completion.
         if (!p.nextIncomplete) {
-            return `All ${p.setsTotal} sets complete`;
+            return p.setsTotal === 1 ? '1 set checked' : `All ${p.setsTotal} sets checked`;
         }
-        const setN = p.nextIncompleteFlatIdx;
         const exLeft = p.exercisesWithIncomplete;
-        return `Set ${setN} of ${p.setsTotal} · ${exLeft} ${exLeft === 1 ? 'exercise' : 'exercises'} left`;
+        return `${p.setsDone} of ${p.setsTotal} checked · ${exLeft} ${exLeft === 1 ? 'exercise' : 'exercises'} left`;
     }
 
     function updateActiveCardio() {
@@ -6162,7 +6192,7 @@
         if (panel) {
             panel.hidden = !progress.setsTotal;
             const exercise = next && exercises[next.exIdx];
-            $('next-set-label').textContent = exercise ? `Up next · set ${next.setIdx + 1} of ${exercise.logged_sets.length}` : 'Session';
+            $('next-set-label').textContent = exercise ? `Next unchecked · set ${next.setIdx + 1} of ${exercise.logged_sets.length}` : 'Session';
             $('next-set-name').textContent = exercise ? exerciseName(exercise) : 'All sets checked';
             $('next-set-target').textContent = exercise ? 'Target · ' + exerciseTargetText(exercise) : formatActiveWorkoutProgress(progress);
             const track = $('session-track');
@@ -6175,13 +6205,25 @@
                 track.children[i].classList.toggle('next', i + 1 === progress.nextIncompleteFlatIdx);
             });
         }
+        const cards = qsa('.active-ex', $('active-workout-body'));
         [...host.children].forEach((button, i) => {
-            const sets = state.activeWorkout.exercises[i]?.logged_sets;
+            const sets = exercises[i]?.logged_sets;
             const done = sets?.filter(set => set.done).length;
-            button.lastElementChild.textContent = sets ? `${done} / ${sets.length}` : state.activeWorkout.cardio?.completed ? 'Done' : '';
-            button.classList.toggle('done', sets ? done === sets.length : !!state.activeWorkout.cardio?.completed);
+            const complete = sets ? sets.length > 0 && done === sets.length : !!state.activeWorkout.cardio?.completed;
+            button.lastElementChild.textContent = sets?.length ? `${done} / ${sets.length}` : complete ? 'Done' : '';
+            button.classList.toggle('done', complete);
             if (progress.nextIncomplete?.exIdx === i) button.setAttribute('aria-current', 'step');
             else button.removeAttribute('aria-current');
+            const card = cards[i];
+            const track = card?.querySelector('.lift-progress');
+            if (!track) return;
+            if (track.getAttribute('aria-valuenow') === String(done)) return;
+            card.classList.remove('lift-celebrate');
+            card.classList.toggle('lift-complete', complete);
+            track.setAttribute('aria-valuenow', done);
+            track.setAttribute('aria-valuetext', `${done} of ${sets.length} ${sets.length === 1 ? 'set' : 'sets'} checked`);
+            qs('.lift-fill', track).style.transform = `scaleX(${done / sets.length})`;
+            qs('.lift-count', track).textContent = `${done}/${sets.length}`;
         });
     }
 
@@ -6190,10 +6232,7 @@
         $('active-workout-title').textContent = (state.activeWorkout.focus + ' Workout').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
         const body = $('active-workout-body');
         body.innerHTML = '';
-        // FIT-108: sticky progress header pinned to the top of the
-        // scrollable modal body so the user always sees "Set N of M ·
-        // X exercises left" while logging. Updated by
-        // updateLoggedSetFromRow on every change.
+        // Keep a count in view even when a user works through lifts out of order.
         const progress = countActiveWorkoutProgress();
         const progressEl = document.createElement('div');
         progressEl.className = 'active-workout-progress';
@@ -6264,6 +6303,12 @@
                         <button class="ex-swap-btn active-remove-btn" type="button" title="Remove this exercise" aria-label="Remove ${escapeHtml(name)}">×</button>
                     </div>
                 </div>
+                ${ex.logged_sets.length ? `
+                    <div class="lift-progress" role="progressbar" aria-label="${escapeHtml(name)} sets checked"
+                         aria-valuemin="0" aria-valuemax="${ex.logged_sets.length}">
+                        <span class="lift-fill"></span>
+                        <span class="lift-count" aria-hidden="true"></span>
+                    </div>` : ''}
                 ${renderLoadHintHtml(loadHint, 'active-load-hint')}
                 ${rowsHtml}
             `;
@@ -6329,7 +6374,20 @@
                     });
                     return;
                 }
-                input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => updateLoggedSetFromRow(row));
+                if (input.type === 'checkbox') {
+                    // A pointer click can land on the label, which forwards a second
+                    // click to its checkbox. Keyboard activation has no click count.
+                    let pointerCheck = false;
+                    input.closest('label').addEventListener('click', event => {
+                        if (event.isTrusted && (event.detail > 0 || event.pointerType)) pointerCheck = true;
+                    });
+                    input.addEventListener('change', () => {
+                        updateLoggedSetFromRow(row, { pointerCheck });
+                        pointerCheck = false;
+                    });
+                    return;
+                }
+                input.addEventListener('input', () => updateLoggedSetFromRow(row));
             });
         });
         qsa('[data-cardio-field]', body).forEach((input) => {
@@ -6478,12 +6536,18 @@
     const WORKOUT_QUEUE_RETRYABLE_STATUSES = new Set(['pending', 'auth_required']);
     let _syncFlushInFlight = false;
 
+    // null means the local history is unknown. Never overwrite unreadable
+    // workouts with an empty queue or use them as evidence of a new best.
     function loadSyncQueue() {
         try {
             const raw = localStorage.getItem(SYNC_QUEUE_KEY);
-            const arr = raw ? JSON.parse(raw) : [];
-            return Array.isArray(arr) ? arr : [];
-        } catch (e) { return []; }
+            if (raw === null) return [];
+            const queue = JSON.parse(raw);
+            if (!Array.isArray(queue) || !queue.every(entry =>
+                typeof entry?.client_workout_id === 'string' && entry.client_workout_id.trim()
+                && entry.payload && typeof entry.payload === 'object' && !Array.isArray(entry.payload))) return null;
+            return queue;
+        } catch { return null; }
     }
 
     function saveSyncQueue(queue) {
@@ -6495,6 +6559,10 @@
 
     function enqueueOfflineWorkout(payload, initialStatus = 'pending') {
         const queue = loadSyncQueue();
+        if (!queue) {
+            renderSyncBanner(queue);
+            return false;
+        }
         const clientId = payload.client_workout_id || payload.id || `w-offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const finalPayload = { ...payload, id: clientId, client_workout_id: clientId, offline: true };
         const idx = queue.findIndex((e) => e.client_workout_id === clientId);
@@ -6517,8 +6585,9 @@
     }
 
     function removeQueueEntry(clientId) {
-        const queue = loadSyncQueue().filter((e) => e.client_workout_id !== clientId);
-        return saveSyncQueue(queue);
+        const queue = loadSyncQueue();
+        if (!queue) return false;
+        return saveSyncQueue(queue.filter(e => e.client_workout_id !== clientId));
     }
 
     function reviewMatchesWorkout(clientId) {
@@ -6527,7 +6596,7 @@
     }
 
     function discardQueueEntry(clientId) {
-        const entry = loadSyncQueue().find(e => e.client_workout_id === clientId);
+        const entry = loadSyncQueue()?.find(e => e.client_workout_id === clientId);
         if (!entry) return;
         const resume = reviewMatchesWorkout(clientId);
         const confirm = resume || ['rejected', 'conflicted', 'auth_required'].includes(entry.last_status);
@@ -6552,6 +6621,7 @@
 
     function updateQueueEntry(clientId, fields) {
         const queue = loadSyncQueue();
+        if (!queue) return;
         const idx = queue.findIndex((e) => e.client_workout_id === clientId);
         if (idx < 0) return;
         queue[idx] = { ...queue[idx], ...fields };
@@ -6563,6 +6633,7 @@
         // pull out the FIT-37 sync_status from response.error.details.
         const res = await fetch('/api/complete-workout', {
             method: 'POST',
+            signal: globalThis.AbortSignal?.timeout?.(DASHBOARD_FETCH_TIMEOUT_MS),
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
             body: JSON.stringify(payload),
@@ -6572,12 +6643,14 @@
             // An empty 2xx (or a login page) is not an acknowledgement. Keep
             // the same client workout ID in the queue until the server replies.
             const syncStatus = body?.sync_status;
+            const acknowledged = syncStatus === 'inserted' || syncStatus === 'already_synced';
             if (!syncStatus || body.error || (body.status && body.status !== 'success')
+                || (acknowledged && !body.workout_id)
                 || (body.workout_id && body.workout_id !== (payload.client_workout_id || payload.id))) {
                 return { ok: false, status: res.status, body, syncStatus: 'pending',
                     reason: 'The server did not confirm the save.' };
             }
-            return { ok: true, status: res.status, body, syncStatus };
+            return { ok: true, status: res.status, body, syncStatus, retried: res.fitnessSessionRetry === true };
         }
         const err = body && body.error;
         let syncStatus = err && err.details && err.details.sync_status;
@@ -6614,7 +6687,7 @@
 
     async function syncSingleEntry(clientId) {
         const queue = loadSyncQueue();
-        const entry = queue.find((e) => e.client_workout_id === clientId);
+        const entry = queue?.find((e) => e.client_workout_id === clientId);
         if (!entry) return null;
         try {
             const result = await postCompleteWorkout(entry.payload);
@@ -6657,7 +6730,12 @@
         if (!navigator.onLine || _syncFlushInFlight) return;
         _syncFlushInFlight = true;
         try {
-            const ids = loadSyncQueue()
+            const queue = loadSyncQueue();
+            if (!queue) {
+                renderSyncBanner(queue);
+                return;
+            }
+            const ids = queue
                 .filter((e) => WORKOUT_QUEUE_RETRYABLE_STATUSES.has(e.last_status || 'pending'))
                 .map((e) => e.client_workout_id);
             for (const id of ids) {
@@ -6670,11 +6748,16 @@
     }
 
 
-    function renderSyncBanner() {
+    function renderSyncBanner(queue = loadSyncQueue()) {
         const banner = $('sync-banner');
         const textEl = $('sync-banner-text');
         if (!banner || !textEl) return;
-        const queue = loadSyncQueue();
+        if (!queue) {
+            textEl.textContent = 'Sync queue unavailable';
+            banner.classList.add('has-failed');
+            banner.hidden = false;
+            return;
+        }
         const pending = queue.filter((e) => (e.last_status || 'pending') === 'pending').length;
         const failedStatuses = new Set(['rejected', 'conflicted', 'eviction_failed', 'auth_required']);
         const failed = queue.filter((e) => failedStatuses.has(e.last_status)).length;
@@ -6698,7 +6781,16 @@
         const host = $('sync-queue-list');
         if (!host) return;
         const queue = loadSyncQueue();
+        renderSyncBanner(queue);
         host.innerHTML = '';
+        const intro = qs('.sync-queue-intro');
+        if (intro) intro.hidden = !queue?.length;
+        const retry = $('btn-sync-retry-all');
+        if (retry) retry.textContent = queue ? 'Retry all' : 'Try again';
+        if (!queue) {
+            host.textContent = 'Can’t read workouts waiting to sync. Check storage access and try again. Clearing site data could erase unsynced workouts.';
+            return;
+        }
         if (!queue.length) {
             host.innerHTML = '<div class="empty">No queued workouts.</div>';
             return;
@@ -6713,7 +6805,7 @@
             already_synced: 'Synced',
         };
         queue.forEach((entry) => {
-            const status = entry.last_status || 'pending';
+            const status = Object.hasOwn(statusLabels, entry.last_status) ? entry.last_status : 'pending';
             const row = document.createElement('div');
             row.className = `sync-row sync-row-${status}`;
             const focusRaw = (entry.payload && entry.payload.session_type) || 'workout';
@@ -6728,7 +6820,7 @@
                     <span class="sync-row-title">${escapeHtml(focusLabel)} · ${escapeHtml(dateLabel)}</span>
                     <span class="sync-status-pill sync-status-${status}">${escapeHtml(statusLabels[status] || 'Pending')}</span>
                 </div>
-                <div class="sync-row-meta">${entry.attempts || 0} ${entry.attempts === 1 ? 'attempt' : 'attempts'} · last attempt ${escapeHtml(lastAttempt)}</div>
+                <div class="sync-row-meta">${Number.isSafeInteger(entry.attempts) ? entry.attempts : 0} ${entry.attempts === 1 ? 'attempt' : 'attempts'} · last attempt ${escapeHtml(lastAttempt)}</div>
                 ${reasonHtml}
                 <div class="sync-row-actions">
                     <button class="btn btn-ghost btn-sm" data-sync-discard="${escapeHtml(entry.client_workout_id)}" type="button">${reviewMatchesWorkout(entry.client_workout_id) ? 'Edit workout' : 'Discard'}</button>
@@ -6758,6 +6850,8 @@
         const exercises = [];
         let totalSets = 0;
         let uncheckedSets = 0;
+        let editorSets = 0;
+        let validChecks = true;
         aw.exercises.forEach((ex, i) => {
             const rows = qsa(`.set-row[data-ex="${i}"]`, $('active-workout-body'));
             const sets = rows.map((r) => {
@@ -6777,6 +6871,9 @@
                 };
             });
             const hasCheckedSets = sets.some((s) => s.done);
+            editorSets += sets.length;
+            if (sets.length !== ex.logged_sets.length || !sets.length || sets.some(s => !s.done
+                || !Number.isSafeInteger(s.reps) || !Number.isFinite(s.weight_lbs))) validChecks = false;
             const completedSets = sets
                 .filter((s) => s.reps > 0 && s.weight_lbs >= 0 && (!hasCheckedSets || s.done))
                 .map(({ done, ...s }) => s);
@@ -6793,7 +6890,8 @@
                 exercises.push(exercisePayload);
             }
         });
-        return { exercises, totalSets, uncheckedSets };
+        return { exercises, totalSets, uncheckedSets, editorSets,
+            allChecked: validChecks && totalSets > 0 && totalSets === editorSets };
     }
 
     function updateWorkoutSubmissionSummary() {
@@ -6802,20 +6900,38 @@
         if (!el || !aw) return;
         const { totalSets, uncheckedSets } = activeWorkoutSubmission(aw);
         $('btn-complete-workout')?.classList?.toggle('all-prefilled', totalSets === uncheckedSets);
-        const unchecked = uncheckedSets ? ` (${uncheckedSets} unchecked)` : '';
+        const unchecked = uncheckedSets ? ` · ${totalSets - uncheckedSets} checked + ${uncheckedSets} unchecked` : '';
         const cardio = aw.cardio?.completed ? ' + cardio' : '';
         const text = totalSets
-            ? `Will submit ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}${unchecked}${cardio}`
+            ? `Will save ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}${unchecked}${cardio}`
             : 'Enter at least one valid set to finish.';
         if (el.textContent !== text) el.textContent = text;
         updateExerciseIndex();
+    }
+
+    // The server and History round ties to even. The queued and duplicate
+    // paths have no insertion receipt, so round their local totals the same way.
+    function workoutVolume(value) {
+        const floor = Math.floor(value);
+        return value - floor === .5 && floor % 2 === 0 ? floor : Math.round(value);
+    }
+
+    function lockWorkoutSubmission(locked) {
+        for (const id of ['active-workout-body', 'exercise-jump']) {
+            const pane = $(id);
+            if (pane) pane.inert = locked || !!state.activeWorkout?.queuedForSyncReview;
+        }
+        const adjust = $('btn-adjust-plan-active');
+        const close = $('modal-active')?.querySelector?.('.modal-close');
+        if (adjust) adjust.disabled = locked;
+        if (close) close.disabled = locked;
     }
 
     async function completeWorkout() {
         const aw = state.activeWorkout;
         if (!aw || aw.queuedForSyncReview || $('btn-complete-workout')?.disabled) return;
         setActiveWorkoutStatus('', '');
-        const { exercises, totalSets } = activeWorkoutSubmission(aw);
+        const { exercises, totalSets, uncheckedSets, allChecked, editorSets } = activeWorkoutSubmission(aw);
         if (!exercises.length) {
             const message = 'Validation failed: log at least one set before completing this workout.';
             aw.saveState = { message, variant: 'err' };
@@ -6833,6 +6949,10 @@
         setActiveWorkoutStatus(aw.saveState.message, aw.saveState.variant);
         const clientWorkoutId = aw.id || `w-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         aw.id = clientWorkoutId;
+        // These two local draft fields never enter the submission. Restoring
+        // an interrupted save must not turn a retry into a first completion.
+        const firstAttempt = !aw.submitAttempted && aw.startedOn === today();
+        aw.submitAttempted = true;
         saveActiveWorkoutDraft();
         const completePayload = {
             id: clientWorkoutId,
@@ -6846,15 +6966,18 @@
                 completed: Boolean(aw.cardio.completed),
             } : null,
         };
-        const totalVolume = exercises.reduce((a, ex) => a + ex.sets.reduce((sa, s) => sa + Number(s.weight_lbs || 0) * Number(s.reps || 0), 0), 0);
+        const totalVolume = exercises.flatMap(ex => ex.sets).reduce((sum, set) => sum + set.weight_lbs * set.reps, 0);
         const summaryBase = {
-            date: today(),
+            date: completePayload.date,
             session_type: aw.focus,
             exercises_count: exercises.length,
             total_sets: totalSets,
-            total_volume: Math.round(totalVolume),
-            duration_minutes: aw.duration_minutes || 0,
-            cardio_completed: Boolean(aw.cardio && aw.cardio.completed),
+            total_volume: workoutVolume(totalVolume),
+            firstAttempt,
+            syncedHistory: loadSyncQueue()?.length === 0,
+            uncheckedSets,
+            allChecked,
+            editorSets,
         };
 
         function queueAttempt(status) {
@@ -6883,17 +7006,18 @@
             return;
         }
 
+        lockWorkoutSubmission(true);
         try {
-            const result = await postCompleteWorkout(completePayload);
+            const result = await postCompleteWorkout(completePayload).catch(() => null);
+            if (!result) {
+                settleQueued('Network error — queued for sync.');
+                return;
+            }
             if (result.ok && (result.syncStatus === 'inserted' || result.syncStatus === 'already_synced')) {
                 aw.saveState = { message: 'Workout saved.', variant: 'ok' };
                 setActiveWorkoutStatus(aw.saveState.message, aw.saveState.variant);
-                const summary = {
-                    ...summaryBase,
-                    adherence: (result.body && result.body.adherence) || null,
-                    duplicate: result.syncStatus === 'already_synced' || Boolean(result.body?.duplicate),
-                    inserted: result.body?.sync_status === 'inserted',
-                };
+                const summary = workoutReceipt(summaryBase, completePayload, result);
+                renderSyncBanner();
                 $('modal-active').hidden = true;
                 state.activeWorkout = null;
                 clearActiveWorkoutDraft();
@@ -6925,14 +7049,81 @@
                 clearActiveWorkoutDraft();
                 $('btn-active-review-sync')?.focus?.({ preventScroll: true });
             }
-        } catch (e) {
-            console.error(e);
-            settleQueued('Network error — queued for sync.');
         } finally {
+            lockWorkoutSubmission(false);
             if (btn) {
                 btn.disabled = false;
                 btn.textContent = 'Complete workout';
             }
+        }
+    }
+
+    // The save endpoint compares recorded loads. Only this editor knows whether
+    // any sets came from unchecked prefills. Neither signal alone earns a best.
+    function workoutReceipt(base, payload, result) {
+        const response = result.body;
+        const duplicate = response?.sync_status === 'already_synced' || !!response?.duplicate;
+        const inserted = response?.sync_status === 'inserted' && !duplicate;
+        const receipt = response?.receipt;
+        const verified = inserted && response.status === 'success'
+            && response.workout_id === payload.client_workout_id
+            && receipt?.total_sets === base.total_sets && receipt.exercises_count === base.exercises_count
+            && Number.isSafeInteger(receipt.total_volume) && receipt.total_volume >= 0
+            && receipt.total_volume === base.total_volume;
+        const finished = verified && base.firstAttempt && !result.retried && base.allChecked && base.uncheckedSets === 0;
+        const records = [];
+        if (finished && base.syncedHistory && loadSyncQueue()?.length === 0 && Array.isArray(receipt.records)) {
+            for (const best of receipt.records) {
+                if (!(best?.previous_e1rm > 0 && Number.isFinite(best.previous_e1rm)
+                    && Number.isFinite(best.e1rm) && best.e1rm > best.previous_e1rm)) continue;
+                const matches = payload.exercises.filter(ex => ex.machine === best.machine);
+                if (matches.length !== 1 || records.some(r => r.machine === best.machine)) continue;
+                if (matches[0].sets.some(s => s.weight_lbs <= 0 || !Number.isInteger(s.reps) || s.reps <= 0)) continue;
+                const peak = Math.max(...matches[0].sets.map(s => s.weight_lbs * (1 + s.reps / 30)));
+                if (!Number.isFinite(peak) || Math.abs(peak - best.e1rm) > .0500001) continue;
+                records.push(best);
+            }
+        }
+        return {
+            ...base, inserted, duplicate, records, adherence: response?.adherence,
+            finished,
+            total_volume: verified ? receipt.total_volume : base.total_volume,
+        };
+    }
+
+    function paintWorkoutReceipt(summary, modal) {
+        const record = summary.records?.length > 0;
+        const kind = record ? 'record' : summary.finished ? 'complete' : 'plain';
+        modal.dataset.finish = kind;
+        modal.dataset.saveState = summary.queued ? 'queued' : summary.inserted ? 'inserted' : 'saved';
+        $('workout-saved-title').textContent = summary.queued ? 'Saved on this device' : 'Workout saved';
+        const sets = summary.total_sets;
+        let title = 'Logged.';
+        if (summary.queued) title = 'Queued for sync.';
+        else if (summary.duplicate) title = 'Already logged.';
+        else if (record) title = summary.records.length === 1 ? 'New personal best' : `${summary.records.length} personal bests`;
+        else if (summary.finished) title = sets === 1 ? '1 set checked' : `All ${sets} sets checked`;
+        else if (summary.uncheckedSets) title = `${sets - summary.uncheckedSets} checked · ${summary.uncheckedSets} unchecked`;
+        else if (summary.editorSets > sets) title = `${sets} of ${summary.editorSets} sets saved`;
+        $('saved-title').textContent = title;
+        const focus = summary.session_type ? capitalize(String(summary.session_type).replace(/_/g, ' ')) : 'Workout';
+        $('saved-sub').textContent = focus + ' · ' + fmtDate(summary.date);
+        const detail = $('saved-sets-detail');
+        detail.hidden = !(summary.uncheckedSets && (summary.queued || summary.duplicate));
+        detail.textContent = detail.hidden ? '' : `Includes ${summary.uncheckedSets} unchecked ${summary.uncheckedSets === 1 ? 'set' : 'sets'}.`;
+        const bests = $('saved-records');
+        bests.hidden = !record;
+        bests.replaceChildren();
+        modal.classList.toggle('several-bests', summary.records?.length > 1);
+        for (const best of summary.records || []) {
+            const row = document.createElement('div');
+            const name = document.createElement('strong');
+            name.textContent = best.machine;
+            const change = document.createElement('span');
+            change.textContent = `${best.previous_e1rm} → ${best.e1rm} lb`;
+            row.append(name, 'Estimated one-rep max', change);
+            row.setAttribute('aria-label', `${best.machine} estimated one-rep max increased from ${best.previous_e1rm} to ${best.e1rm} pounds`);
+            bests.append(row);
         }
     }
 
@@ -6944,17 +7135,7 @@
         const adherenceEl = $('saved-adherence');
         const dismissBtn = $('btn-saved-dismiss');
         if (!modal || !titleEl || !subEl || !statsEl || !dismissBtn) return;
-        const dateLabel = summary.date ? fmtDate(summary.date) : 'today';
-        const newlyLogged = summary.inserted && !summary.duplicate && !summary.queued;
-        modal.dataset.saveState = summary.queued ? 'queued' : newlyLogged ? 'inserted' : 'saved';
-        $('workout-saved-title').textContent = summary.queued ? 'Saved on this device' : 'Workout saved';
-        if (summary.queued) {
-            titleEl.textContent = 'Queued for sync.';
-        } else {
-            titleEl.textContent = summary.duplicate ? 'Already logged.' : 'Logged.';
-        }
-        const focusLabel = summary.session_type ? capitalize(String(summary.session_type).replace(/_/g, ' ')) : 'Workout';
-        subEl.textContent = `${focusLabel} · ${dateLabel}`;
+        paintWorkoutReceipt(summary, modal);
         const queuedNoteEl = $('saved-queued-note');
         if (queuedNoteEl) {
             if (summary.queued) {
@@ -6967,10 +7148,9 @@
         statsEl.innerHTML = '';
         const cells = [
             { label: 'Exercises', value: String(summary.exercises_count || 0) },
-            { label: 'Sets',      value: String(summary.total_sets || 0) },
-            { label: 'Volume',    value: summary.total_volume ? `${fmtKilo(summary.total_volume)} lbs` : '—' },
+            { label: 'Sets', value: String(summary.total_sets || 0) },
+            { label: 'Volume (lb)', value: Number.isFinite(summary.total_volume) ? summary.total_volume.toLocaleString('en-US') : '—' },
         ];
-        if (summary.duration_minutes) cells.push({ label: 'Minutes', value: String(summary.duration_minutes) });
         cells.forEach((c) => {
             const cell = document.createElement('div');
             cell.className = 'saved-stat';
@@ -7017,6 +7197,7 @@
         }
         modal.addEventListener('click', backdropHandler, true);
         modal.hidden = false;
+        qs('.modal-body', modal).scrollTop = 0;
     }
 
     async function openSwap(exIdx, muscle, currentName, source = 'plan') {

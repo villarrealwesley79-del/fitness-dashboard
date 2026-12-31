@@ -519,9 +519,9 @@ def test_fit233_adaptation_release_assets_and_reload_contract():
     app_py = (ROOT / "app.py").read_text()
     auth_py = (ROOT / "auth.py").read_text()
 
-    assert "app-loader.js?v=20261231-bits" in template
-    assert "app.js?v=20261231-bits" in loader
-    assert "fitness-dashboard-v20261231-bits" in sw
+    assert "app-loader.js?v=20261231-finish" in template
+    assert "app.js?v=20261231-finish" in loader
+    assert "fitness-dashboard-v20261231-finish" in sw
     assert "const STATIC_ASSETS" not in sw
     assert "cache.addAll" not in sw
     assert "caches.keys()" in sw
@@ -540,11 +540,11 @@ def test_fit233_adaptation_release_assets_and_reload_contract():
 def test_fit233_dashboard_shell_defers_heavy_bundle():
     template = (ROOT / "templates" / "index.html").read_text()
     loader = (ROOT / "static" / "js" / "app-loader.js").read_text()
-    assert "app-loader.js?v=20261231-bits" in template
+    assert "app-loader.js?v=20261231-finish" in template
     assert '<script src="/static/js/app.js' not in template
     assert "document.addEventListener('DOMContentLoaded', loadAppBundle, { once: true });" in loader
     assert "window.addEventListener('load', loadAppBundle" not in loader
-    assert "script.src = '/static/js/app.js?v=20261231-bits';" in loader
+    assert "script.src = '/static/js/app.js?v=20261231-finish';" in loader
     assert "script.async = true;" in loader
 
 
@@ -624,9 +624,9 @@ def test_dashboard_release_assets_and_reload_contract_remain_stable():
     assert '"day": day' in fingerprint_py
     assert '"wearable_facts": [' in fingerprint_py and '"weather": {' in fingerprint_py
     assert '"open_wearables": {' in fingerprint_py and '"apple_health": {' not in fingerprint_py
-    assert "app-loader.js?v=20261231-bits" in template
-    assert "app.js?v=20261231-bits" in loader
-    assert "fitness-dashboard-v20261231-bits" in sw
+    assert "app-loader.js?v=20261231-finish" in template
+    assert "app.js?v=20261231-finish" in loader
+    assert "fitness-dashboard-v20261231-finish" in sw
     assert "current_user.is_authenticated" in auth_py
     assert 'request.args.get("next")' in auth_py
     assert 'next_page.startswith("//")' in auth_py
@@ -694,9 +694,9 @@ process.stdout.write(JSON.stringify(calls));
 def test_dashboard_shell_loads_heavy_app_bundle_when_dom_is_ready():
     template = (ROOT / "templates" / "index.html").read_text()
     loader = (ROOT / "static" / "js" / "app-loader.js").read_text()
-    assert "app-loader.js?v=20261231-bits" in template
+    assert "app-loader.js?v=20261231-finish" in template
     assert '<script src="/static/js/app.js' not in template
     assert "document.addEventListener('DOMContentLoaded', loadAppBundle, { once: true });" in loader
     assert "window.addEventListener('load', loadAppBundle" not in loader
-    assert "script.src = '/static/js/app.js?v=20261231-bits';" in loader
+    assert "script.src = '/static/js/app.js?v=20261231-finish';" in loader
     assert "script.async = true;" in loader

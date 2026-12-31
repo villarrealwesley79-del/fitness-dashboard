@@ -153,7 +153,7 @@ def load_json(filepath, default):
 
 
 def save_json(filepath, data):
-    """Save data to JSON file (atomic best-effort)."""
+    """Atomically replace a JSON file and report whether the write succeeded."""
     tmp = None
     try:
         os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
@@ -170,6 +170,7 @@ def save_json(filepath, data):
                 os.fsync(f.fileno())
             os.replace(tmp, filepath)
             tmp = None
+            return True
     except OSError as e:
         if tmp:
             try:
@@ -177,6 +178,7 @@ def save_json(filepath, data):
             except OSError:
                 pass
         print(f"Warning: Could not save {filepath}: {e}")
+        return False
 
 
 def public_base_url():
@@ -9358,6 +9360,99 @@ def _workout_already_synced_response(existing: dict, client_workout_id: str, rec
     })
 
 
+def _record_peak(exercise):
+    """A partial set list can't establish a lifetime best for this machine."""
+    sets = exercise.get("sets")
+    if not isinstance(sets, list) or not sets:
+        return None
+    best = 0.0
+    for row in sets:
+        numbers = _set_numbers(row)
+        if not numbers or min(numbers) <= 0 or not numbers[1].is_integer():
+            return None
+        if row.get("done", True) is not True or row.get("completed", True) is not True:
+            return None
+        estimate = calculate_e1rm(*numbers)
+        if not math.isfinite(estimate):
+            return None
+        best = max(best, estimate)
+    return round(best, 1)
+
+
+def _before_workout_save(workout, saved_at):
+    day = workout.get("date")
+    parsed = _parse_iso_date_or_datetime(day)
+    if not parsed or parsed.date().isoformat() != day or parsed.date() > saved_at.date():
+        return False
+    timestamp = workout.get("created_at")
+    if timestamp is None:
+        # Date-only imports can't establish order on the day of this save.
+        return parsed.date() < saved_at.date()
+    if not isinstance(timestamp, str) or len(timestamp.strip()) <= 10:
+        return False
+    try:
+        prior = _parse_iso_to_local_datetime(timestamp)
+    except (OSError, OverflowError, ValueError):
+        return False
+    return prior is not None and parsed.date() <= prior.date() and prior < saved_at
+
+
+def _workout_finish_records(entry, history, data):
+    # Both online and queued saves use client IDs. Only the explicit request
+    # fields distinguish a replay from an original online submission.
+    source = data.get("sync_source") or data.get("source")
+    saved_at = datetime.fromisoformat(entry["created_at"])
+    if data.get("offline") or source not in (None, "online"):
+        return []
+    if data.get("date", entry["date"]) != saved_at.date().isoformat():
+        return []
+
+    # History keeps separate totals per exact label. Never let an alias or
+    # spelling change hide a higher result or merge two machines in the UI.
+    def identity(name):
+        return _normalize_exercise_name(_canonical_exercise_name(name))
+
+    current = {}
+    labels = {}
+    previous = {}
+    for exercise in entry["exercises"]:
+        name = exercise["machine"]
+        if not isinstance(name, str):
+            continue
+        key = identity(name)
+        if not key:
+            continue
+        current[key] = _record_peak(exercise) if key not in current and name == name.strip() else None
+        labels[key] = name
+
+    for workout in history:
+        if not isinstance(workout, dict) or not isinstance(workout.get("exercises"), list):
+            return []
+        for exercise in workout["exercises"]:
+            if not isinstance(exercise, dict) or not isinstance(exercise.get("machine"), str):
+                return []
+            name = exercise["machine"]
+            key = identity(name)
+            if not current.get(key):
+                continue
+            peak = _record_peak(exercise)
+            if name != labels[key] or not peak or not _before_workout_save(workout, saved_at):
+                # Skipping a broken comparison could manufacture a lower baseline.
+                current.pop(key)
+                continue
+            previous[key] = max(previous.get(key, 0), peak)
+
+    return [
+        {"machine": labels[key], "previous_e1rm": previous[key], "e1rm": peak}
+        for key, peak in current.items()
+        if peak and key in previous and peak > previous[key]
+    ]
+
+
+def _stored_workout(workout_id):
+    return next((w for w in WORKOUTS if isinstance(w, dict) and w.get("id") == workout_id), None)
+
+
 @app.route('/api/complete-workout', methods=['POST'])
 def complete_workout():
     """Complete a workout and track adherence to recommendations."""
@@ -9374,14 +9469,15 @@ def complete_workout():
     )
     if err2:
         return _workout_sync_error_from_api_error(err2)
-    existing_by_client_id = None
     if client_workout_id:
         allowed_id_chars = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_:.")
         if any(ch not in allowed_id_chars for ch in client_workout_id):
             return _workout_sync_error("id contains unsupported characters", 400, code="invalid_field")
-        existing_by_client_id = next((w for w in WORKOUTS if w.get("id") == client_workout_id), None)
-        if existing_by_client_id and "exercises" not in data:
-            return _workout_already_synced_response(existing_by_client_id, client_workout_id)
+        if "exercises" not in data:
+            with JSON_DATA_LOCK:
+                existing = _stored_workout(client_workout_id)
+                if existing:
+                    return _workout_already_synced_response(existing, client_workout_id)
 
     recommendation_id = data.get("recommendation_id")
     actual_exercises = data.get("exercises", [])
@@ -9661,7 +9757,7 @@ def complete_workout():
         received_at,
     )
 
-    if existing_by_client_id:
+    def retry_response(existing_by_client_id):
         existing_fingerprint = (existing_by_client_id.get("offline_sync") or {}).get("fingerprint")
         existing_fingerprint = existing_fingerprint or _workout_sync_fingerprint(existing_by_client_id)
         accepted_fingerprints = {sync_fingerprint}
@@ -9706,15 +9802,26 @@ def complete_workout():
             },
         )
 
-    if planned_targets_by_machine:
-        for exercise in workout_entry.get("exercises") or []:
-            planned_targets = planned_targets_by_machine.get(exercise.get("machine"))
-            if planned_targets:
-                exercise.update(planned_targets)
+    # Serialize the ID check with publication. A failed write leaves neither a
+    # phantom duplicate for the next retry nor an unsaved baseline for records.
+    with JSON_DATA_LOCK:
+        existing = _stored_workout(workout_id)
+        if existing:
+            return retry_response(existing)
+        if planned_targets_by_machine:
+            for exercise in workout_entry["exercises"]:
+                planned_targets = planned_targets_by_machine.get(exercise.get("machine"))
+                if planned_targets:
+                    exercise.update(planned_targets)
 
-    WORKOUTS.append(workout_entry)
-    COMPLETED_WORKOUTS.append(workout_entry)
-    save_json(WORKOUTS_FILE, WORKOUTS)  # Persist to file
+        rows = [*WORKOUTS, workout_entry]
+        if save_json(WORKOUTS_FILE, rows) is False:
+            return api_error(
+                "Workout could not be saved. Please retry.",
+                503, code="workout_save_failed", details={"sync_status": "pending"},
+            )
+        WORKOUTS.append(workout_entry)
+        COMPLETED_WORKOUTS.append(workout_entry)
     if cardio_log_entry:
         cardio_log_entry["workout_id"] = workout_id
         CARDIO_DATA.append(cardio_log_entry)
@@ -9729,6 +9836,12 @@ def complete_workout():
         "sync_status": "inserted",
         "adherence": adherence,
         "workout_id": workout_id,
+        "receipt": {
+            "total_sets": total_sets,
+            "total_volume": round(sum(_set_volume(s) for ex in actual_exercises for s in ex["sets"])),
+            "exercises_count": len(actual_exercises),
+            "records": _workout_finish_records(workout_entry, rows[:-1], data),
+        },
         "message": "Workout logged! Navigating to history..."
     })
 
