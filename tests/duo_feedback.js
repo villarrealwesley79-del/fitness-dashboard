@@ -26,7 +26,23 @@ async (page) => {
     await done.press('Space');
     if (await done.isChecked()) throw Error('Undo did not stick');
     const checks = page.locator('input[data-field="done"]');
-    for (const check of await checks.all()) await check.check();
+    const fields = await checks.all();
+    for (const check of fields.slice(0, 3)) await check.check();
+    await size(320, 568);
+    const last = fields.at(-1);
+    await last.evaluate(el => {
+        const pane = el.closest('.modal-body');
+        pane.scrollTop = pane.scrollHeight;
+    });
+    await settle();
+    const bottom = (await last.boundingBox()).y;
+    await last.click();
+    await settle();
+    if (!await last.isChecked() || Math.abs((await last.boundingBox()).y - bottom) > 1) {
+        throw Error('Shorter preview moved the last set');
+    }
+    await size(951, 669);
+    for (const check of fields.slice(3, -1)) await check.check();
     if (await page.locator('.lift-complete').count() !== 2) throw Error('Lifts missing completion');
     let saves = 0;
     const route = '**/api/complete-workout';

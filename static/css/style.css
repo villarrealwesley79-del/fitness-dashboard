@@ -2977,7 +2977,16 @@ input[type="range"] { accent-color: var(--accent-blue); width: 120px; }
     font-size: 14px;
     line-height: 1.2;
 }
-#btn-complete-workout { flex-grow: 1.5; }
+/* Do not move the last set when the checked/unchecked breakdown goes
+   from two lines to one. Keep foreground and fill changes simultaneous. */
+#modal-active .modal-foot { container-type: inline-size; }
+@container (max-width: 400px) {
+    #active-workout-summary { min-height: 2lh; }
+}
+#btn-complete-workout {
+    flex-grow: 1.5;
+    transition-property: transform, box-shadow;
+}
 .active-workout-feedback {
     display: flex;
     gap: 8px;
