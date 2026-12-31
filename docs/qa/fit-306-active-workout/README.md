@@ -18,8 +18,11 @@ mapping is exercised without intentional browser resource errors. Any browser
 error or warning fails the test.
 
 The initial Duo pass also checks the sleep readout across a gap and a fold,
-keyboard access, and the selected log panel. The saved dialog distinguishes
-an insertion from a queued save and a previously recorded workout.
+keyboard access, and the selected log panel. A second pass checks a later
+lift first, resizes through four layouts, undoes a check by keyboard and
+finishes both lifts. A controlled receipt verifies the displayed estimate.
+The saved dialog distinguishes a new workout from a queued or repeated save.
+The matrix also checks that unchecked prefills never earn an animated finish.
 
 Run the focused proof with:
 

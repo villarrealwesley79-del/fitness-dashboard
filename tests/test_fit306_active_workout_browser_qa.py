@@ -121,8 +121,8 @@ def test_browser_executes_production_active_workout_states(tmp_path):
         "queued": (200, {"sync_status": "pending"}),
         "conflicted": (200, {"sync_status": "conflicted"}),
         "blocked": (200, {"sync_status": "auth_required"}),
-        "saved": (200, {"sync_status": "inserted"}),
-        "duplicate": (200, {"sync_status": "already_synced"}),
+        "saved": (200, {"sync_status": "inserted", "workout_id": fixture["id"]}),
+        "duplicate": (200, {"sync_status": "already_synced", "workout_id": fixture["id"]}),
     }
     try:
         run_global("install-browser", "chromium")
@@ -150,6 +150,24 @@ def test_browser_executes_production_active_workout_states(tmp_path):
         # still exit zero, so require the marker returned after every check.
         duo = run("run-code", (ROOT / "tests" / "duo_layout.js").read_text())
         assert "### Error" not in duo and "Duo interaction verified" in duo.split("### Ran Playwright code")[0], duo
+
+        # An out-of-order tap used to scroll back to the first incomplete lift.
+        # Restore two lifts, then exercise the same page through a fold and save.
+        two_lifts = json.loads(json.dumps(fixture))
+        two_lifts.update(auth_scope=auth_scope, cardio=None)
+        two_lifts["exercises"].append({**two_lifts["exercises"][0], "name": "Row"})
+        seed = json.dumps({"version": 1, "auth_scope": auth_scope, "workout": two_lifts})
+        run("eval", f"""() => {{
+            const draft = JSON.parse({json.dumps(seed)});
+            const now = new Date();
+            draft.saved_at = now.toISOString();
+            now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+            draft.workout.startedOn = now.toISOString().slice(0, 10);
+            window.name = 'fit306-draft:' + JSON.stringify(draft);
+        }}""", "--raw")
+        run("goto", f"http://127.0.0.1:{port}/")
+        feedback = run("run-code", (ROOT / "tests" / "duo_feedback.js").read_text())
+        assert "### Error" not in feedback and "Workout feedback verified" in feedback.split("### Ran Playwright code")[0], feedback
 
         for case in json.loads(MATRIX.read_text())["states"]:
             state_fixture = json.loads(json.dumps(fixture))
@@ -206,6 +224,7 @@ def test_browser_executes_production_active_workout_states(tmp_path):
             if visible_modal == "#modal-workout-saved":
                 state = json.loads(run("eval", "(el) => el.dataset.saveState", visible_modal, "--raw"))
                 assert state == {"queued": "queued", "duplicate": "saved", "saved": "inserted"}[case["id"]]
+                assert json.loads(run("eval", "(el) => el.dataset.finish", visible_modal, "--raw")) == "plain"
             layout_js = f"""() => {{
               const visible = document.querySelector({json.dumps(visible_modal)}); const sheet = visible.querySelector('.modal-sheet'); const controls = visible.querySelector('.modal-foot') || sheet; const nav = document.querySelector('.tab-bar');
               const cr = controls.getBoundingClientRect(); const nr = nav.getBoundingClientRect(); const mr = sheet.getBoundingClientRect(); const modalZ = Number(getComputedStyle(visible).zIndex); const navZ = Number(getComputedStyle(nav).zIndex);

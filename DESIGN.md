@@ -68,10 +68,16 @@ switch and the equipment illustration. Keep visible focus, control names,
 - The Today sleep chart uses the store's seven calendar dates. A missing
   night leaves a gap. Taps, drags and arrow keys read the exact selected
   night. Keep data quality warnings and the sample size above the plot.
-- Selection highlights move under stationary controls. A set check updates
-  progress immediately. Only a new workout confirmed on the original save
-  gets a burst. A clock means the workout is stored locally and awaiting sync.
-  Use static feedback with reduced motion.
+- A check updates the count and the bar for that exercise. Indicate the next
+  unchecked set separately. Move the editor only for deliberate navigation
+  or to keep the last edited field in view after a fold. Respect manual scrolling.
+- Show the small check plate once for a fully checked, newly confirmed session.
+  Use a star only for a verified increase in the same machine's estimated
+  one-rep max, with the old and new estimates in pounds. Leave comparisons out
+  when prior results, exercise names or local sync state are ambiguous.
+- Partial saves, unchecked prefills and retries get plain confirmations. A clock
+  means the workout is on this device and awaiting sync. Use static feedback
+  with reduced motion. Keep Done available immediately in every case.
 
 ## Regression checks
 

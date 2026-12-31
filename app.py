@@ -9407,12 +9407,23 @@ def _workout_finish_records(entry, history, data):
     if data.get("date", entry["date"]) != saved_at.date().isoformat():
         return []
 
+    # History keeps separate totals per exact label. Never let an alias or
+    # spelling change hide a higher result or merge two machines in the UI.
+    def identity(name):
+        return _normalize_exercise_name(_canonical_exercise_name(name))
+
     current = {}
+    labels = {}
     previous = {}
     for exercise in entry["exercises"]:
         name = exercise["machine"]
-        if isinstance(name, str) and name.strip() and name == name.strip():
-            current[name] = _record_peak(exercise) if name not in current else None
+        if not isinstance(name, str):
+            continue
+        key = identity(name)
+        if not key:
+            continue
+        current[key] = _record_peak(exercise) if key not in current and name == name.strip() else None
+        labels[key] = name
 
     for workout in history:
         if not isinstance(workout, dict) or not isinstance(workout.get("exercises"), list):
@@ -9421,19 +9432,20 @@ def _workout_finish_records(entry, history, data):
             if not isinstance(exercise, dict) or not isinstance(exercise.get("machine"), str):
                 return []
             name = exercise["machine"]
-            if not current.get(name):
+            key = identity(name)
+            if not current.get(key):
                 continue
             peak = _record_peak(exercise)
-            if not peak or not _before_workout_save(workout, saved_at):
+            if name != labels[key] or not peak or not _before_workout_save(workout, saved_at):
                 # Skipping a broken comparison could manufacture a lower baseline.
-                current.pop(name)
+                current.pop(key)
                 continue
-            previous[name] = max(previous.get(name, 0), peak)
+            previous[key] = max(previous.get(key, 0), peak)
 
     return [
-        {"machine": name, "previous_e1rm": previous[name], "e1rm": peak}
-        for name, peak in current.items()
-        if peak and name in previous and peak > previous[name]
+        {"machine": labels[key], "previous_e1rm": previous[key], "e1rm": peak}
+        for key, peak in current.items()
+        if peak and key in previous and peak > previous[key]
     ]
 
 

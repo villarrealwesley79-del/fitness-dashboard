@@ -183,3 +183,20 @@ def test_failed_atomic_workout_write_leaves_the_same_id_retryable(fitness, monke
     assert retry["receipt"]["records"] == []
     assert [row["id"] for row in json.loads(target.read_text())] == ["previous", "lift-1"]
     assert len(fitness.COMPLETED_WORKOUTS) == len(fitness.CARDIO_DATA) == 1
+
+
+@pytest.mark.parametrize("alias", ["Pectoral Fly", "Pec Fly ", "PEC FLY"])
+def test_other_names_for_same_lift_cannot_hide_a_higher_result(fitness, alias):
+    fitness.WORKOUTS.extend([
+        {"date": "2026-04-10", "exercises": [_lift(120, machine=alias)]},
+        {"date": "2026-04-11", "exercises": [_lift(100, machine="Pec Fly")]},
+    ])
+    receipt = _insert(fitness, exercises=[_lift(110, machine="Pec Fly"), _lift(110)])
+    assert receipt["records"] == [
+        {"machine": "Chest Press", "previous_e1rm": 120.0, "e1rm": 132.0},
+    ]
+
+
+def test_different_names_for_same_lift_in_one_save_are_ambiguous(fitness):
+    fitness.WORKOUTS.append({"date": "2026-04-11", "exercises": [_lift(100, machine="Pec Fly")]})
+    assert _insert(fitness, exercises=[_lift(110, machine="Pec Fly"), _lift(120, machine="Pectoral Fly")])["records"] == []

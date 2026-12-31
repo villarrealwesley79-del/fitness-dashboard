@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 
 import pytest
@@ -13,9 +12,8 @@ STYLE_CSS = (ROOT / "static" / "css" / "style.css").read_text()
 
 
 @pytest.fixture()
-def fitness_app(monkeypatch):
-    module = importlib.import_module("app")
-    module.app.config.update(TESTING=True, LOGIN_DISABLED=True)
+def fitness_app(isolated_app, monkeypatch):
+    module = isolated_app
     monkeypatch.setattr(module, "WORKOUTS", [])
     monkeypatch.setattr(module, "COMPLETED_WORKOUTS", [])
     monkeypatch.setattr(module, "CARDIO_DATA", [])
@@ -324,7 +322,7 @@ def test_set_rpe_control_has_mobile_safe_layout_and_new_asset_version():
     assert "font-size: 12px" in label_rule
     assert "@container (min-width: 272px)" in STYLE_CSS
     assert "@container (max-width: 191px)" in STYLE_CSS
-    assert "/static/css/style.css?v=20261231-bits" in html
-    assert "/static/js/app-loader.js?v=20261231-bits" in html
-    assert "/static/js/app.js?v=20261231-bits" in loader
-    assert "fitness-dashboard-v20261231-bits" in service_worker
+    assert "/static/css/style.css?v=20261231-finish" in html
+    assert "/static/js/app-loader.js?v=20261231-finish" in html
+    assert "/static/js/app.js?v=20261231-finish" in loader
+    assert "fitness-dashboard-v20261231-finish" in service_worker

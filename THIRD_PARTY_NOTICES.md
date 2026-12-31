@@ -4,8 +4,8 @@
 
 Fitness adapts interactions from [React Bits by David Haz](https://github.com/DavidHDev/react-bits/tree/9dccc7e0f435e05c78c1464bce375cd37281b7d1).
 The sleep chart uses Activity Ribbon and Counter, the log and date controls use
-Rubber Segment, and workout feedback draws on Spring Check, Status Mark and
-Click Spark. These adaptations are integrated into the Fitness application.
+Rubber Segment, and workout feedback draws on Spring Check and Status Mark.
+These adaptations are integrated into the Fitness application.
 
 MIT + Commons Clause License Condition v1.0
 

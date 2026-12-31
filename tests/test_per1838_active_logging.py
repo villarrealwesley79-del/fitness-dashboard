@@ -69,8 +69,8 @@ process.stdout.write(JSON.stringify({
         mocks=["saveActiveWorkoutDraft", "toast", "postCompleteWorkout"],
     )
 
-    assert result["initial"] == result["final"] == "Will submit 3 sets (2 unchecked) + cardio"
-    assert result["partial"] == "Will submit 2 sets + cardio"
+    assert result["initial"] == result["final"] == "Will save 3 sets · 1 checked + 2 unchecked + cardio"
+    assert result["partial"] == "Will save 2 sets + cardio"
     assert result["submitted"] == [
         ["Press", [[52.5, 8, True]]],
         ["Dips", [[0, 10, False], [0, 8, False]]],

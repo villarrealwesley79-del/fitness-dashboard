@@ -1,0 +1,65 @@
+<svg class="finish-plate" aria-hidden="true" focusable="false" viewBox="0 0 204 204" width="116" height="116" fill="none">
+    <defs>
+        <linearGradient id="ap-rim" x1="15%" y1="5%" x2="76%" y2="95%">
+            <stop stop-color="#c9d2d1"/><stop offset=".07" stop-color="#7a888b"/>
+            <stop offset=".28" stop-color="#303b40"/><stop offset=".54" stop-color="#182125"/>
+            <stop offset=".84" stop-color="#576265"/><stop offset="1" stop-color="#222b30"/>
+        </linearGradient>
+        <radialGradient id="ap-face" cx=".35" cy="0" r="1">
+            <stop stop-color="#566166"/><stop offset=".5" stop-color="#313b40"/><stop offset="1" stop-color="#192125"/>
+        </radialGradient>
+        <linearGradient id="ap-steel" x1=".19" y1="0" x2=".72" y2="1">
+            <stop stop-color="#f7fbfa"/><stop offset=".18" stop-color="#a6b0b0"/>
+            <stop offset=".41" stop-color="#5a6567"/><stop offset=".56" stop-color="#e7eeec"/>
+            <stop offset=".81" stop-color="#a8b4b4"/><stop offset="1" stop-color="#646e70"/>
+        </linearGradient>
+        <linearGradient id="ap-cap" x1=".4" y1="0" x2=".6" y2="1">
+            <stop stop-color="#ff9c63"/><stop offset=".6" stop-color="#ff783e"/><stop offset="1" stop-color="#fb6328"/>
+        </linearGradient>
+        <radialGradient id="ap-cast">
+            <stop stop-color="#162126" stop-opacity=".36"/><stop offset="1" stop-color="#162126" stop-opacity="0"/>
+        </radialGradient>
+        <path id="ap-grip" d="M-26 -44 A51 51 0 0 1 26 -44"/>
+        <g id="ap-handhold" stroke-linecap="round">
+            <use href="#ap-grip" stroke="#9eaaac" opacity=".47" stroke-width="23" y="1"/>
+            <use href="#ap-grip" stroke="#101719" stroke-width="22"/>
+            <use href="#ap-grip" stroke="#20292d" stroke-width="18" y="1"/>
+            <use href="#ap-grip" stroke="#485255" stroke-width="15" y="2"/>
+            <use href="#ap-grip" stroke="#fff" stroke-width="12" y="4"/>
+        </g>
+    </defs>
+    <ellipse cx="102" cy="194" rx="91" ry="12" fill="url(#ap-cast)"/>
+    <g class="finish-wheel">
+        <g transform="translate(102 102)">
+            <circle cy="5" r="86" fill="#101719"/>
+            <circle r="86" fill="url(#ap-rim)" stroke="#151d20" stroke-width="1.2"/>
+            <circle r="83" fill="#151c20" stroke="#e1e9e7" stroke-opacity=".35"/>
+            <circle r="80" fill="url(#ap-face)" stroke="#080e11"/>
+            <circle r="76" stroke="#a3afae" stroke-width="3" stroke-dasharray=".7 3.3" pathLength="384"/>
+            <circle r="72" stroke="#11181b" stroke-width="5"/>
+            <circle r="72" stroke="#ff803f" stroke-width="3" pathLength="100" stroke-dasharray="73 2 8 2 8 7" transform="rotate(-90)"/>
+            <circle r="67" stroke="#6a7778"/>
+            <circle cy=".8" r="66" stroke="#0e1518" stroke-width="2"/>
+            <circle r="64" stroke="#ffffff" stroke-opacity=".12"/>
+            <use href="#ap-handhold"/>
+            <use href="#ap-handhold" transform="rotate(120)"/>
+            <use href="#ap-handhold" transform="rotate(240)"/>
+            <g stroke="#0f171b" stroke-width="2.2" stroke-linecap="round">
+                <path d="M0 43v14m-5 -12v10m10 -10v10" id="ap-flute"/>
+                <use href="#ap-flute" transform="rotate(120)"/>
+                <use href="#ap-flute" transform="rotate(240)"/>
+            </g>
+            <circle r="37" stroke="#12191c" stroke-width="3"/>
+            <circle r="35" stroke="#6b7679"/>
+            <circle r="34" fill="#121a1d"/>
+        </g>
+    </g>
+    <g transform="translate(102 102)">
+        <circle cy="2" r="32" fill="#0e1417"/>
+        <circle r="32" fill="url(#ap-steel)" stroke="#12191c"/>
+        <circle r="28.5" stroke="#3c4a4e" stroke-width="1.25"/>
+        <circle r="26.5" fill="url(#ap-cap)" stroke="#141c20" stroke-width="2.5"/>
+        <path class="plate-best" d="M0 -15L4 -5L15 -4L7 3L9 14L0 9L-9 14L-7 3L-15 -4L-4 -5Z" fill="var(--ink)"/>
+        <path class="plate-check" d="M-11 0l7.5 7.5L12 -8" stroke="var(--ink)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+</svg>
