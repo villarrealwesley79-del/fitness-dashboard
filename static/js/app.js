@@ -1234,6 +1234,7 @@
         if (!force && state.history) return state.history;
         const current = startFetch('history');
         const payload = await api('/api/history-all');
+        if (!Array.isArray(payload?.workouts)) throw new Error('Incomplete workout history');
         if (current()) state.history = payload;
         return payload;
     }
@@ -1243,12 +1244,13 @@
         const current = startFetch(key);
         try {
             const r = await api('/api/open-wearables/workouts', { timeoutMs: DASHBOARD_FETCH_TIMEOUT_MS });
-            const workouts = Array.isArray(r?.workouts) ? r.workouts : [];
-            if (current()) state[key] = workouts;
-            return workouts;
+            if (!Array.isArray(r?.workouts)) throw new Error('Missing wearable workouts');
+            if (current()) state[key] = r.workouts;
+            return r.workouts;
         } catch {
             if (current()) delete state[key];
-            return [];
+            // A failed source is different from a confirmed empty list.
+            return null;
         }
     }
     async function getBody(force = false) {
@@ -1272,6 +1274,11 @@
     }
     function refreshVisibleRange() {
         if (state.currentTab === 'tab-history' || state.currentTab === 'tab-stats') loadTab(state.currentTab);
+    }
+    function invalidateWearableWorkouts() {
+        startFetch('open_wearables_workouts');
+        state.open_wearables_workouts = null;
+        refreshVisibleRange();
     }
     function invalidateCaches() {
         for (const key in fetchSeq) fetchSeq[key] += 1;
@@ -1965,7 +1972,7 @@
             if (body && body.config) populateOpenWearablesSetupFields(body.config);
             state.openWearablesStatus = body && body.open_wearables ? body.open_wearables : await getOpenWearablesStatus(true);
             state.dashboard = null;
-            state.open_wearables_workouts = null;
+            invalidateWearableWorkouts();
             renderOpenWearablesDetail(state.openWearablesStatus, state.wearableSources);
             const nextState = deriveOpenWearablesSetupState(state.openWearablesStatus, state.openWearablesUi.config);
             setOpenWearablesSetupStatus(
@@ -2175,7 +2182,7 @@
                 setOpenWearablesSetupStatus('Saved locally. Check setup once the wrapper and providers are running.', 'warn');
             }
             state.dashboard = null;
-            state.open_wearables_workouts = null;
+            invalidateWearableWorkouts();
             toast('Open Wearables setup saved.', 'ok');
         } catch (error) {
             setOpenWearablesSetupStatus(error && error.message ? error.message : 'Open Wearables setup save failed.', 'error');
@@ -3325,15 +3332,11 @@
         // A slow response for the old range must not overwrite a later tap,
         // even when the latest tap is a retry of the same range.
         const current = startFetch('historyView');
-        // FIT-115: write the empty-state KPI surfaces ("0", "Last N days")
-        // before any data fetching or chart math runs. The original code
-        // only set these AFTER the data pipeline, so any thrown error left
-        // the static "--" placeholders in place — which read as
-        // "never loaded" rather than "no data".
+        // Reserve zero for a confirmed empty range.
         const days = state.ranges.history;
-        $('history-count').textContent = '0';
+        $('history-count').textContent = '—';
         $('history-freq-sub').textContent = `Last ${days} days`;
-        $('history-total-volume').textContent = fmtKilo(0);
+        $('history-total-volume').textContent = '—';
         $('history-vol-sub').textContent = `Last ${days} days · lifting only`;
 
         let hist, ow;
@@ -3345,16 +3348,22 @@
         } catch (e) {
             if (!current()) return;
             console.error('renderHistory: history fetch failed', e);
+            // A later rotation must not redraw the previous range over Retry.
+            chartRedraws.delete($('chart-history-freq'));
+            chartRedraws.delete($('chart-history-volume'));
             $('chart-history-freq').innerHTML = '<div class="empty">Could not load history. Tap a range chip to retry.</div>';
             $('chart-history-volume').innerHTML = '<div class="empty">Could not load history. Tap a range chip to retry.</div>';
             setChartTakeaway('chart-history-freq-takeaway', '', {});
             setChartTakeaway('chart-history-volume-takeaway', '', {});
-            $('history-top-exercises').innerHTML = '<div class="empty">No exercises in range.</div>';
+            if ($('history-partial')) $('history-partial').hidden = true;
+            $('history-top-exercises').textContent = 'History unavailable';
+            $('history-type-filter').textContent = '';
             $('history-workout-list').innerHTML = '';
             return;
         }
 
         if (!current()) return;
+        if ($('history-partial')) $('history-partial').hidden = ow !== null;
         // FIT-115: defend against malformed responses (e.g. a backend that
         // surfaces an empty object on a soft error). Without this guard,
         // a non-array `workouts` would crash `.map`/`.filter` below and
@@ -3464,6 +3473,7 @@
         const listHost = $('history-workout-list');
         const filterHost = $('history-type-filter');
         listHost.innerHTML = '';
+        if (filterHost) filterHost.textContent = '';
         const merged = mergedHistoryRows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         if (!merged.length) {
             // FIT-14: explain WHY the range is empty and offer a path
@@ -3471,7 +3481,7 @@
             // to know it's not broken.
             listHost.innerHTML = `
                 <div class="empty">
-                    <div class="empty-title">No workouts in this range</div>
+                    <div class="empty-title">${ow === null ? 'No logged workouts in this range' : 'No workouts in this range'}</div>
                     <div class="empty-hint">Start a workout from Plan or add an activity in Log.</div>
                 </div>
             `;
@@ -4301,11 +4311,13 @@
             }
             $('chart-muscle-donut').replaceChildren();
             $('muscle-legend').replaceChildren();
+            $('stats-partial').hidden = true;
             $('stats-range-error').hidden = false;
             return;
         }
         if (!current()) return;
         if ($('stats-range-error')) $('stats-range-error').hidden = true;
+        if ($('stats-partial')) $('stats-partial').hidden = ow !== null;
         const logged = Array.isArray(hist && hist.workouts) ? hist.workouts.map((w) => ({ ...w, source: 'lifted', canonical_category: w.canonical_category || 'strength_training' })) : [];
         const wearables = (Array.isArray(ow) ? ow : []).map(normalizeOpenWearablesHistoryRow);
         const all = mergeStrengthHistorySources(logged, wearables);
@@ -4576,7 +4588,7 @@
             state.openWearablesStatus = null;
             state.wearableSources = null;
             state.dashboard = null;
-            state.open_wearables_workouts = null;
+            invalidateWearableWorkouts();
             toast('Open Wearables sync complete.', 'ok');
         } catch (error) {
             state.openWearablesUi.lastError = error && error.message ? error.message : 'Open Wearables sync failed.';

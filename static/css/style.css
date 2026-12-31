@@ -1229,6 +1229,14 @@ svg text[fill="#f1f5f9"] { fill: var(--ink); }
     --segment-gap: 6px;
     margin-bottom: 12px;
 }
+.range-warning {
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    font-size: 14px;
+    color: var(--warn);
+    background: var(--warn-tint);
+    border-left: 3px solid var(--warn-line);
+}
 .segmented, .range-chips {
     position: relative;
     gap: var(--segment-gap);

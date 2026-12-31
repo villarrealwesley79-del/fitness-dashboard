@@ -152,3 +152,38 @@ process.stdout.write(JSON.stringify({
         mocks=["api"],
     )
     assert out == {"hidden": False, "empty": True, "recovery": {"synthetic": {"weekly_sets": 1}}, "insight": "new"}
+
+
+@pytest.mark.parametrize("tab", ["history", "stats"])
+def test_wearable_outage_and_missing_list_are_distinct_from_empty(tab):
+    output = run_app_js(
+        ["renderHistory", "renderStats", "state"],
+        "const tab = " + repr(tab) + ";\n" + """
+const els = sandbox.elements;
+sandbox.document.getElementById = id => els[id] ||= {
+  textContent: '', hidden: true, appendChild() {}, replaceChildren() {},
+};
+let requests = 0;
+sandbox.__fitSet.api(async path => {
+  if (path === '/api/history-all') return {workouts: []};
+  if (path !== '/api/open-wearables/workouts') throw Error('unexpected path');
+  if (++requests === 1) throw Error('offline');
+  return requests === 2 ? {} : {workouts: []};
+});
+sandbox.__fitSet.getInsights(async () => ({}));
+sandbox.__fitSet.renderMuscleRecovery(async () => {});
+sandbox.__fitSet.donutChart(() => {});
+sandbox.__fitSet.barChart(() => {});
+sandbox.__fitSet.lineChart(() => {});
+sandbox.__fitSet.setChartTakeaway(() => {});
+const render = tab === 'history' ? e.renderHistory : e.renderStats;
+const partial = [];
+for (let i = 0; i < 4; i++) {
+  await render();
+  partial.push(!els[tab + '-partial'].hidden);
+}
+process.stdout.write(JSON.stringify({requests, partial}));
+""",
+        mocks=["api", "getInsights", "renderMuscleRecovery", "donutChart", "barChart", "lineChart", "setChartTakeaway"],
+    )
+    assert output == {"requests": 3, "partial": [True, True, False, False]}
