@@ -1,7 +1,9 @@
 {
   "name": "Fitness Dashboard",
   "short_name": "Fitness",
+  "description": "Your workout plan, training log and recovery.",
   "start_url": "/",
+  "orientation": "any",
   "display": "standalone",
   "background_color": "#f2f4f3",
   "theme_color": "#f2f4f3",
