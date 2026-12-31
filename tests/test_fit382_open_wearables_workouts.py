@@ -201,7 +201,7 @@ out.bootstrapFailurePreserved = s.open_wearables_workouts[0].id === 'stale';
 s.open_wearables_workouts = [{ id: 'stale' }];
 await e.syncOpenWearables();
 out.syncFailurePreserved = s.open_wearables_workouts[0].id === 'stale';
-// A failed workout fetch returns [] and is not cached, so the next load retries.
+// A failed fetch returns null to distinguish an outage from zero sessions.
 delete s.open_wearables_workouts;
 out.failedFetch = await e.getOpenWearablesWorkouts();
 out.failedFetchNotCached = !('open_wearables_workouts' in s);
@@ -225,7 +225,7 @@ process.stdout.write(JSON.stringify(out));
         "saveFailurePreserved": True,
         "bootstrapFailurePreserved": True,
         "syncFailurePreserved": True,
-        "failedFetch": [],
+        "failedFetch": None,
         "failedFetchNotCached": True,
     }
 

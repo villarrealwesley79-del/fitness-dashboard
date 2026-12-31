@@ -9,10 +9,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Fitness Dashboard</title>
     <link rel="icon" href="/static/icons/fitness.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="/static/icons/icon-192.png?v=20261231-duo">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png?v=20261231-bits">
     <link rel="manifest" href="/manifest.json">
-    <link rel="stylesheet" href="/static/css/style.css?v=20261231-duo">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261231-duo">
+    <link rel="stylesheet" href="/static/css/style.css?v=20261231-bits">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261231-bits">
 </head>
 <body>
     {{ symbols() }}
@@ -116,12 +116,23 @@
                 <div class="recovery-detail">
                     <article class="card insight-card">
                         <div class="insight-head">
-                            <span class="insight-tag">Recovery</span>
+                            <h2 class="insight-title" id="insight-title">Checking sleep and training…</h2>
+                            <div class="insight-body" id="insight-body"></div>
                             <button type="button" class="chip chip-retry" id="insight-retry" hidden aria-live="polite">Couldn’t load · retry</button>
                         </div>
-                        <h2 class="insight-title" id="insight-title">Checking sleep and training…</h2>
-                        <div class="insight-body" id="insight-body"></div>
-                        <div class="sleep-chart" id="sleep-chart" hidden><div class="card-sub" id="sleep-chart-title">Sleep duration</div><div class="insight-sparkline" id="insight-sparkline"></div></div>
+                        <div class="sleep-chart" id="sleep-chart" hidden>
+                            <div class="sleep-readout">
+                                <label for="sleep-night">{{ icon('sleep') }} <span id="sleep-date"></span></label>
+                                <strong id="sleep-duration"></strong>
+                                <span id="sleep-chart-title"></span>
+                            </div>
+                            <div class="sleep-track">
+                                <div id="sleep-plot" aria-hidden="true"></div>
+                                <div id="sleep-days" aria-hidden="true"></div>
+                                <input id="sleep-night" type="range" min="0" max="6" step="1" value="6"
+                                       aria-label="Nightly sleep duration" aria-describedby="sleep-chart-title">
+                            </div>
+                        </div>
                     </article>
                     <details class="quick-trends" id="dash-quick-trends">
                         <summary class="quick-trends-summary">
@@ -285,7 +296,7 @@
             <div class="view-pane">
                 <div class="tab-title-row"><h2 class="tab-title">{{ icon('log') }} Log activity</h2></div>
 
-                <div class="segmented">
+                <div class="segmented" role="group" aria-label="Activity type">
                     <button class="seg-btn active" data-log-type="cardio" aria-pressed="true" aria-controls="panel-cardio" type="button">Cardio</button>
                     <button class="seg-btn" data-log-type="recovery" aria-pressed="false" aria-controls="panel-recovery" type="button">Recovery</button>
                 </div>
@@ -365,13 +376,14 @@
             <div class="view-pane">
                 <div class="tab-title-row"><h2 class="tab-title">{{ icon('history') }} History</h2><span class="tab-sub">Workouts</span></div>
 
-                <div class="range-chips" id="history-range-chips">
+                <div class="range-chips" id="history-range-chips" role="group" aria-label="History period">
                     <button class="chip-btn" data-range="7">7D</button>
                     <button class="chip-btn" data-range="14">14D</button>
                     <button class="chip-btn active" data-range="30">30D</button>
                     <button class="chip-btn" data-range="90">90D</button>
                     <button class="chip-btn" data-range="365">1Y</button>
                 </div>
+                <p id="history-partial" class="range-warning" role="status" hidden>Only logged workouts are shown. Wearable data didn’t load. Select a range to retry.</p>
 
                 <div class="card">
                     <div class="card-head">
@@ -513,14 +525,15 @@
             <div class="view-pane">
                 <div class="tab-title-row"><h2 class="tab-title">{{ icon('stats') }} Stats</h2><span class="tab-sub">Performance</span></div>
 
-                <div class="range-chips" id="stats-range-chips">
+                <div class="range-chips" id="stats-range-chips" role="group" aria-label="Stats period">
                     <button class="chip-btn" data-range="7">7D</button>
                     <button class="chip-btn" data-range="14">14D</button>
                     <button class="chip-btn active" data-range="30">30D</button>
                     <button class="chip-btn" data-range="90">90D</button>
                     <button class="chip-btn" data-range="365">1Y</button>
                 </div>
-
+                <p id="stats-range-error" class="empty" role="status" hidden>Couldn’t load stats. Select a range to retry.</p>
+                <p id="stats-partial" class="range-warning" role="status" hidden>Totals and comparisons include logged workouts only. Wearable data didn’t load. Select a range to retry.</p>
                 <div class="metric-grid-2">
                     <div class="metric-card">
                         <div class="metric-label">Workouts</div>
@@ -1066,7 +1079,14 @@
             </div>
             <div class="modal-body">
                 <div class="saved-hero">
-                    <div class="saved-check" aria-hidden="true">✓</div>
+                    <svg class="saved-check" viewBox="0 0 52 52" width="52" height="52" fill="none"
+                         stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="26" cy="26" r="24.5"/>
+                        <path class="saved-tick" d="M15 26l7 7 15-15" pathLength="1" stroke-width="3.25"/>
+                        <path class="saved-clock" d="M26 12v14l9 5"/>
+                        <path class="saved-sparks" d="M26 -3v-8 M46.5 5.5l5.6 -5.6 M55 26h8 M46.5 46.5l5.6 5.6
+                            M26 55v8 M5.5 46.5l-5.6 5.6 M-3 26h-8 M5.5 5.5l-5.6 -5.6" stroke-dasharray="8 10"/>
+                    </svg>
                     <div class="saved-title" id="saved-title">Logged.</div>
                     <div class="saved-sub" id="saved-sub">—</div>
                 </div>
@@ -1103,6 +1123,6 @@
 
     <div id="toast-host" role="status" aria-live="polite" class="toast-host"></div>
 
-    <script src="/static/js/app-loader.js?v=20261231-duo"></script>
+    <script src="/static/js/app-loader.js?v=20261231-bits"></script>
 </body>
 </html>

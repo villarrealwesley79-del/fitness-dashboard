@@ -6,7 +6,7 @@ mobile viewport, and drives the production `static/js/app.js` active-workout
 renderer and control handlers. It does not use production data or services.
 
 The matrix covers recovered draft, dirty close, swap, adjust, delete/remove,
-set completion, cardio completion, save error, queued, conflicted, saved,
+set completion, cardio completion, save error, queued, conflicted, saved, duplicate,
 empty, blocked, and warning states. Every state asserts its production DOM copy,
 captures a temporary screenshot PNG, and measures the topmost visible modal.
 The layout assertion proves the modal stays inside the viewport and its controls
@@ -16,6 +16,10 @@ visible modal owns the higher stacking context.
 The completion endpoint is mocked with deterministic sync outcomes so response
 mapping is exercised without intentional browser resource errors. Any browser
 error or warning fails the test.
+
+The initial Duo pass also checks the sleep readout across a gap and a fold,
+keyboard access, and the selected log panel. The saved dialog distinguishes
+an insertion from a queued save and a previously recorded workout.
 
 Run the focused proof with:
 

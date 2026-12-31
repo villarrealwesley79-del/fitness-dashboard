@@ -18,7 +18,7 @@ PLAYWRIGHT_CLI_VERSION = "0.1.17"
 REQUIRED_STATES = {
     "recovered-draft", "dirty-close", "swap", "adjust", "delete-remove",
     "set-completion", "cardio-completion", "save-error", "queued",
-    "conflicted", "saved", "empty", "blocked", "warning",
+    "conflicted", "saved", "duplicate", "empty", "blocked", "warning",
 }
 
 
@@ -122,11 +122,21 @@ def test_browser_executes_production_active_workout_states(tmp_path):
         "conflicted": (200, {"sync_status": "conflicted"}),
         "blocked": (200, {"sync_status": "auth_required"}),
         "saved": (200, {"sync_status": "inserted"}),
+        "duplicate": (200, {"sync_status": "already_synced"}),
     }
     try:
         run_global("install-browser", "chromium")
         run("open", "about:blank")
-        run("route", "**/api/sleep/summary", "--body", "{}", "--content-type", "application/json")
+        sleep = {
+            "end_date": "2026-03-10",
+            "trend_data": [
+                {"date": "2026-03-04", "duration_min": 425},
+                {"date": "2026-03-05", "duration_min": 410},
+                {"date": "2026-03-08", "duration_min": 463},
+                {"date": "2026-03-10", "duration_min": 451},
+            ],
+        }
+        run("route", "**/api/sleep/summary", "--body", json.dumps(sleep), "--content-type", "application/json")
         run("route", "**/api/wearables/today", "--body", '{"connected":false}', "--content-type", "application/json")
         run("resize", "390", "844")
         init_script = (
@@ -187,11 +197,15 @@ def test_browser_executes_production_active_workout_states(tmp_path):
                 "adjust": "#modal-adjust",
                 "queued": "#modal-workout-saved",
                 "saved": "#modal-workout-saved",
+                "duplicate": "#modal-workout-saved",
             }.get(case["id"], "#modal-active")
             run("run-code", f"async (page) => {{ await page.locator('{visible_modal}').waitFor({{state:'visible'}}); }}")
             run("run-code", f"async (page) => {{ await page.locator({json.dumps(case['selector'])}).filter({{hasText:{json.dumps(case['expected_text'])}}}).waitFor({{state:'visible'}}); }}")
             actual = run("eval", "(el) => el.textContent.trim()", case["selector"], "--raw")
             assert case["expected_text"] in actual
+            if visible_modal == "#modal-workout-saved":
+                state = json.loads(run("eval", "(el) => el.dataset.saveState", visible_modal, "--raw"))
+                assert state == {"queued": "queued", "duplicate": "saved", "saved": "inserted"}[case["id"]]
             layout_js = f"""() => {{
               const visible = document.querySelector({json.dumps(visible_modal)}); const sheet = visible.querySelector('.modal-sheet'); const controls = visible.querySelector('.modal-foot') || sheet; const nav = document.querySelector('.tab-bar');
               const cr = controls.getBoundingClientRect(); const nr = nav.getBoundingClientRect(); const mr = sheet.getBoundingClientRect(); const modalZ = Number(getComputedStyle(visible).zIndex); const navZ = Number(getComputedStyle(nav).zIndex);

@@ -65,6 +65,13 @@ switch and the equipment illustration. Keep visible focus, control names,
 - During sync review, only one copy of the workout is editable. Returning a
   queued workout to the editor restores draft saving. A successful retry
   retires the matching form. Keep the editor open on a failed local write.
+- The Today sleep chart uses the store's seven calendar dates. A missing
+  night leaves a gap. Taps, drags and arrow keys read the exact selected
+  night. Keep data quality warnings and the sample size above the plot.
+- Selection highlights move under stationary controls. A set check updates
+  progress immediately. Only a new workout confirmed on the original save
+  gets a burst. A clock means the workout is stored locally and awaiting sync.
+  Use static feedback with reduced motion.
 
 ## Regression checks
 
