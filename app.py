@@ -1901,9 +1901,9 @@ def backfill_open_wearables_facts(days=365):
     )
 
 
-def _preferred_facts(metrics, days=7, provider=None):
+def _preferred_facts(metrics, days=7, provider=None, *, end=None):
     """{date: {metric: fact}} for the last ``days`` days under the owner's source rule (one provider if given)."""
-    end = datetime.now().date()
+    end = end or datetime.now().date()
     try:
         return preferred_daily_facts(
             WEARABLE_FACTS_DB_FILE,
@@ -3589,14 +3589,14 @@ def calculate_acwr(workouts: list, wearable_sessions=None) -> dict:
     }
 
 
-def _sleep_rows_from_facts(days=7):
+def _sleep_rows_from_facts(days=7, *, end=None):
     """Nightly sleep rows, newest first, one per date from the preferred provider."""
     metrics = {
         "sleep_duration", "sleep_deep_duration", "sleep_rem_duration", "sleep_light_duration",
         "sleep_awake_duration", "sleep_efficiency", "sleep_avg_heart_rate", "sleep_time_in_bed",
     }
     rows = []
-    for day, by_metric in sorted(_preferred_facts(metrics, days=days).items(), reverse=True):
+    for day, by_metric in sorted(_preferred_facts(metrics, days=days, end=end).items(), reverse=True):
         duration = by_metric.get("sleep_duration")
         if not duration:
             continue
@@ -8124,6 +8124,8 @@ def _sleep_row_inconsistency_reason(row):
     sleep_score = (row or {}).get("sleep_score")
     sleep_type = str((row or {}).get("sleep_type") or "").strip().lower()
     is_nap = sleep_type in {"nap", "rest", "late_nap"}
+    if total_sleep_min is not None and (not math.isfinite(total_sleep_min) or total_sleep_min > 24 * 60):
+        return "implausible_duration"
     if total_sleep_min is not None and total_sleep_min < MIN_NIGHT_SLEEP_MIN:
         if sleep_score is not None and sleep_score >= 70:
             return "duration_score_conflict"
@@ -8217,7 +8219,9 @@ def _bedtime_variance_from_rows(rows):
 def sleep_summary():
     """Sleep summary for the dashboard: last night and 7-day trends from stored facts."""
     try:
-        rows = _sleep_rows_from_facts(days=7)
+        # The chart uses the store's local calendar even when the phone is away.
+        end_date = datetime.now().date()
+        rows = _sleep_rows_from_facts(days=7, end=end_date)
         # a stale newest night is not "last night" (same rule as calculate_sleep_debt)
         last_night = rows[0] if rows and rows[0]["freshness"] != "stale" else None
         data_quality = _sleep_summary_data_quality(last_night or {}, rows)
@@ -8242,6 +8246,7 @@ def sleep_summary():
         else:
             consistency_status = "poor"
         return jsonify({
+            "end_date": end_date.isoformat(),
             "last_night": last_night and {
                 "date": last_night.get("day"),
                 "total_sleep_min": last_night.get("total_sleep_min"),

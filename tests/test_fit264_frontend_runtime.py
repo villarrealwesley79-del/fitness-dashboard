@@ -222,7 +222,7 @@ sandbox.__fitSet.clearActiveWorkoutDraft(() => calls.push('clear-draft'));
 sandbox.__fitSet.clearAdjustIntent(() => calls.push('clear-adjust'));
 sandbox.__fitSet.invalidateCaches(() => calls.push('invalidate'));
 sandbox.__fitSet.loadTab(() => calls.push('load-tab'));
-sandbox.__fitSet.openWorkoutSavedConfirm(() => calls.push('confirm'));
+sandbox.__fitSet.openWorkoutSavedConfirm(summary => calls.push(summary.queued ? 'queued' : 'confirmed'));
 sandbox.__fitSet.toast(() => calls.push('toast'));
 await e.completeWorkout();
 process.stdout.write(JSON.stringify({ calls, activeWorkout: e.state.activeWorkout }));
@@ -235,7 +235,7 @@ process.stdout.write(JSON.stringify({ calls, activeWorkout: e.state.activeWorkou
     )
 
     assert output["calls"] == [
-        "save", "enqueue", "clear-draft", "clear-adjust", "invalidate", "load-tab", "confirm", "toast"
+        "save", "enqueue", "clear-draft", "clear-adjust", "invalidate", "load-tab", "queued"
     ]
     assert output["activeWorkout"] is None
 

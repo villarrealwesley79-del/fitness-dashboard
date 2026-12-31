@@ -320,6 +320,141 @@
         return el;
     }
 
+    // Activity Ribbon, adapted for seven calendar nights (see THIRD_PARTY_NOTICES.md).
+    // Generate date keys at UTC midnight so a DST change cannot shift a slot.
+    function sleepWeek(sleep) {
+        if (!Array.isArray(sleep?.trend_data)) return [];
+        const end = sleep.end_date ?? today();
+        const time = Date.parse(end + 'T00:00:00Z');
+        if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== end) return [];
+        const quality = sleep.data_quality;
+        const excluded = new Set(Array.isArray(quality?.excluded_dates) ? quality.excluded_dates : []);
+        if (quality?.status === 'inconsistent') excluded.add(quality.observed_at);
+        return Array.from({ length: 7 }, (_, i) => {
+            const date = new Date(time - (6 - i) * 86400000).toISOString().slice(0, 10);
+            const matches = sleep.trend_data.filter(row => row?.date === date);
+            const value = matches[0]?.duration_min;
+            const valid = matches.length === 1 && !excluded.has(date)
+                && Number.isFinite(value) && value >= 60 && value <= 1440;
+            return { date, minutes: valid ? Math.round(value) : null };
+        });
+    }
+
+    // Monotone cubic segments stay between adjacent readings. Start a new
+    // subpath after a missing night and leave isolated measurements as dots.
+    function sleepTrace(y) {
+        const slope = y.map((v, i) => {
+            if (v == null) return 0;
+            const left = y[i - 1] == null ? null : v - y[i - 1];
+            const right = y[i + 1] == null ? null : y[i + 1] - v;
+            if (left == null || right == null) return left ?? right ?? 0;
+            return left * right > 0 ? 2 * left * right / (left + right) : 0;
+        });
+        let line = '', fill = '', start;
+        y.forEach((v, i) => {
+            if (v == null) return;
+            const x = 60 * i;
+            const first = y[i - 1] == null;
+            if (first) start = x;
+            const d = first ? `M${x} ${v}`
+                : `C${x - 40} ${y[i - 1] + slope[i - 1] / 3} ${x - 20} ${v - slope[i] / 3} ${x} ${v}`;
+            line += d;
+            fill += d;
+            if (y[i + 1] == null) fill += `V56H${start}Z`;
+        });
+        return { line, fill };
+    }
+
+    let lastSleepSeries;
+    function paintSleepRibbon(sleep, debtNights) {
+        const chart = $('sleep-chart');
+        if (!chart) return;
+        const week = sleepWeek(sleep);
+        const values = week.map(night => night.minutes).filter(v => v != null);
+        const average = sleep?.week_average?.duration_min;
+        const slider = $('sleep-night');
+        const plot = $('sleep-plot');
+        const days = $('sleep-days');
+        const duration = $('sleep-duration');
+        const date = $('sleep-date');
+        const title = $('sleep-chart-title');
+        chart.hidden = values.length < 2;
+        if (chart.hidden) {
+            plot.replaceChildren();
+            days.replaceChildren();
+            title.textContent = duration.textContent = date.textContent = '';
+            slider.removeAttribute('aria-valuetext');
+            slider.oninput = null;
+            lastSleepSeries = null;
+            return;
+        }
+
+        // Several dashboard requests settle independently. Leave the current
+        // selection, focus and drag alone when the nights are unchanged.
+        const quality = sleep.data_quality?.status;
+        const showAverage = quality !== 'inconsistent' && quality !== 'partial'
+            && Number.isFinite(average) && average >= 60 && average <= 1440
+            && values.length === sleep.trend_data.length;
+        const count = values.length === debtNights && showAverage ? '' : values.length + ' nights';
+        title.classList.toggle('multi', !!count && showAverage);
+        title.textContent = [count, showAverage ? 'Avg ' + fmtDur(average) : ''].filter(Boolean).join(' · ');
+        const key = JSON.stringify(week);
+        if (lastSleepSeries === key) return;
+        lastSleepSeries = key;
+
+        const low = Math.min(...values), high = Math.max(...values);
+        const step = 40 / Math.max(120, high - low);
+        const y = week.map(({ minutes }) => minutes == null ? null : 28 + ((low + high) / 2 - minutes) * step);
+        const { line, fill } = sleepTrace(y);
+        plot.replaceChildren(svg({ viewBox: '0 0 360 56', preserveAspectRatio: 'none' }, [
+            ns('path', { d: line, class: 'sleep-line' }),
+            ns('g', { class: 'sleep-highlight' }, [
+                ns('path', { d: fill, class: 'sleep-area' }),
+                ns('path', { d: line, class: 'sleep-line' }),
+            ]),
+        ]));
+        days.replaceChildren();
+        const dots = [];
+        week.forEach((night, i) => {
+            const tick = document.createElement('span');
+            tick.textContent = String(Number(night.date.slice(-2)));
+            days.append(tick);
+            if (night.minutes == null) return;
+            const dot = document.createElement('i');
+            dot.style.left = (i / 6 * 100) + '%';
+            dot.style.top = (y[i] / 56 * 100) + '%';
+            dots[i] = dot;
+            plot.append(dot);
+        });
+
+        let selected;
+        function select(index) {
+            const night = week[index];
+            const label = fmtDate(night.date);
+            const text = night.minutes == null ? 'No reading' : fmtDur(night.minutes);
+            date.textContent = label;
+            slider.setAttribute('aria-valuetext', label + ', ' + text);
+            plot.style.setProperty('--position', (index / 6 * 100) + '%');
+            days.children[selected]?.classList.remove('selected');
+            days.children[index].classList.add('selected');
+            dots[selected]?.classList.remove('selected');
+            dots[index]?.classList.add('selected');
+            const change = text !== duration.textContent;
+            duration.getAnimations().forEach(a => a.cancel());
+            duration.textContent = text;
+            duration.classList.toggle('missing', night.minutes == null);
+            if (change && selected != null && !slider.matches(':focus-visible')
+                && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                duration.animate([{ transform: `translateY(${index > selected ? 25 : -25}%)`, opacity: .6 },
+                    { transform: 'none', opacity: 1 }], { duration: 145, easing: 'cubic-bezier(.23,1,.32,1)' });
+            }
+            selected = index;
+        }
+        slider.value = week.findLastIndex(night => night.minutes != null);
+        select(slider.valueAsNumber);
+        slider.oninput = () => select(slider.valueAsNumber);
+    }
+
     function sparkline(container, values, opts = {}) {
         if (!container) return;
         container.innerHTML = '';
@@ -684,7 +819,7 @@
         function layout() {
             frame = 0;
             const focused = document.activeElement;
-            const editing = focused?.matches('input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable=true]');
+            const editing = focused?.matches('input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable=true]');
             const height = vv?.height || window.innerHeight;
             const top = vv?.offsetTop || 0;
             const keyboard = editing && height < window.innerHeight - 85;
@@ -717,7 +852,15 @@
             root.style.setProperty('--split-end', splitEnd);
             flex.hidden = measured;
             flex.setAttribute('aria-checked', String(posture === 'flex'));
-            if (editing && (keyboard || duo.matches)) {
+            if (focused?.matches('#sleep-night:focus-visible')) {
+                const box = focused.getBoundingClientRect();
+                const pane = focused.closest('.view-pane').getBoundingClientRect();
+                const dock = $('dock').getBoundingClientRect();
+                const bottom = window.innerWidth >= 1100 ? top + height : Math.min(dock.top, top + height);
+                if (box.top < Math.max(top, pane.top) || box.bottom > Math.min(bottom, pane.bottom)) {
+                    focused.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+                }
+            } else if (editing && (keyboard || duo.matches)) {
                 const box = focused.getBoundingClientRect();
                 if (box.top < top || box.bottom > height + top) {
                     focused.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -1070,28 +1213,37 @@
         if (current?.()) state.reco = payload;
         return payload;
     }
-    async function getInsights(force = false) {
-        if (!force && state.insights) return state.insights;
-        try { state.insights = await api('/api/insights'); }
-        catch { state.insights = null; }
-        return state.insights;
+    async function statsData(key, path, force) {
+        if (!force && state[key]) return state[key];
+        const current = startFetch(key);
+        let data = null;
+        try { data = await api(path); } catch {}
+        if (current()) state[key] = data;
+        return data;
+    }
+    function getInsights(force = false) {
+        return statsData('insights', '/api/insights', force);
     }
     async function getHistory(force = false) {
         if (!force && state.history) return state.history;
-        state.history = await api('/api/history-all');
-        return state.history;
+        const current = startFetch('history');
+        const payload = await api('/api/history-all');
+        if (current()) state.history = payload;
+        return payload;
     }
     async function getOpenWearablesWorkouts(force = false) {
         const key = 'open_wearables_workouts';
         if (!force && state[key]) return state[key];
+        const current = startFetch(key);
         try {
             const r = await api('/api/open-wearables/workouts', { timeoutMs: DASHBOARD_FETCH_TIMEOUT_MS });
-            state[key] = r && Array.isArray(r.workouts) ? r.workouts : [];
+            const workouts = Array.isArray(r?.workouts) ? r.workouts : [];
+            if (current()) state[key] = workouts;
+            return workouts;
         } catch {
-            delete state[key];
+            if (current()) delete state[key];
             return [];
         }
-        return state[key];
     }
     async function getBody(force = false) {
         if (!force && state.body) return state.body;
@@ -1109,16 +1261,17 @@
         catch { state.analytics = null; }
         return state.analytics;
     }
-    async function getMuscleFatigue(force = false) {
-        if (!force && state.muscleFatigue) return state.muscleFatigue;
-        try { state.muscleFatigue = await api('/api/muscle-fatigue'); }
-        catch { state.muscleFatigue = null; }
-        return state.muscleFatigue;
+    function getMuscleFatigue(force = false) {
+        return statsData('muscleFatigue', '/api/muscle-fatigue', force);
+    }
+    function refreshVisibleRange() {
+        if (state.currentTab === 'tab-history' || state.currentTab === 'tab-stats') loadTab(state.currentTab);
     }
     function invalidateCaches() {
         for (const key in fetchSeq) fetchSeq[key] += 1;
         state.dashboard = state.vitals = state.oura = state.ouraSleep = null;
         state.ouraTrends = state.reco = state.insights = state.history = null;
+        state.open_wearables_workouts = null;
         state.body = state.settings = state.analytics = state.muscleFatigue = state.nextWorkout = null;
     }
 
@@ -2390,52 +2543,34 @@
         // invalidate refetch that's slow or fails, reset to the HTML
         // placeholders so a prior session's insight doesn't linger as stale
         // guidance.
-        if (reco) {
-            if (dashboardSleepInconsistent || sleepQualityWarning) {
-                if ($('insight-title')) $('insight-title').textContent = 'Sleep data needs review';
-                if ($('insight-body')) $('insight-body').textContent = sleepQualityAction;
-            } else {
-                const recoFactors = reco.readiness_factors;
-                let insightTitle = 'Training outlook';
-                let insightBody = reco.reasoning || 'No recovery summary available.';
-                if (recoFactors) {
-                    const debt = recoFactors.sleep_debt;
-                    if (debt?.sample_count && Number.isFinite(debt.debt_minutes) && debt.debt_minutes >= 0) {
-                        insightTitle = debt.debt_minutes ? fmtDur(debt.debt_minutes) + ' of sleep debt' : 'No sleep debt recorded';
-                        insightBody = `Based on ${debt.sample_count} ${debt.sample_count === 1 ? 'night' : 'nights'}.`;
-                    }
-                    if (recoFactors.sleep_debt && recoFactors.sleep_debt.status === 'severe') {
-                        insightTitle = 'Sleep debt is high';
-                        insightBody = recoFactors.sleep_debt.message;
-                    } else if (recoFactors.acwr && recoFactors.acwr.risk === 'detraining') {
-                        insightTitle = 'Training load is low';
-                        insightBody = recoFactors.acwr.message;
-                    }
-                }
-                if ($('insight-title')) $('insight-title').textContent = insightTitle;
-                if ($('insight-body')) $('insight-body').textContent = insightBody;
-            }
-        } else if (dashboardSleepInconsistent || sleepQualityWarning) {
-            if ($('insight-title')) $('insight-title').textContent = 'Sleep data needs review';
-            if ($('insight-body')) $('insight-body').textContent = sleepQualityAction;
-        } else {
-            if ($('insight-title')) $('insight-title').textContent = pendingCards.has('guidance') ? 'Checking training…' : 'Recovery summary unavailable';
-            if ($('insight-body')) $('insight-body').textContent = '';
+        const debt = reco?.readiness_factors?.sleep_debt;
+        const load = reco?.readiness_factors?.acwr;
+        const reviewSleep = dashboardSleepInconsistent || sleepQualityWarning;
+        let insightTitle = pendingCards.has('guidance') ? 'Checking training…' : 'Recovery summary unavailable';
+        let insightBody = '', debtNights;
+        if (reviewSleep) {
+            insightTitle = 'Sleep data needs review';
+            insightBody = sleepQualityAction;
+        } else if (debt?.status === 'severe') {
+            insightTitle = 'Sleep debt is high';
+            insightBody = debt.message;
+        } else if (load?.risk === 'detraining') {
+            insightTitle = 'Training load is low';
+            insightBody = load.message;
+        } else if (debt?.sample_count && Number.isFinite(debt.debt_minutes) && debt.debt_minutes >= 0) {
+            debtNights = debt.sample_count;
+            insightTitle = debt.debt_minutes ? fmtDur(debt.debt_minutes) + ' of sleep debt' : 'No sleep debt recorded';
+            insightBody = `${debtNights} ${debtNights === 1 ? 'night' : 'nights'}`;
+        } else if (reco) {
+            insightTitle = 'Training outlook';
+            insightBody = reco.reasoning || 'No recovery summary available.';
         }
-
-        // Sparkline: nightly sleep hours from the stored sleep trend
-        const sleepTrendRows = sleep && sleep.trend_data ? sleep.trend_data : [];
-        // trend_data is already vetted server-side (valid full nights kept), so no excluded_dates filter here.
-        const safeSleepTrendRows = sleepTrendRows.filter((d) => d.duration_min != null
-            && (!dashboardSleepInconsistent || d.date !== sleep.data_quality.observed_at));
-        const sleepSeries = safeSleepTrendRows.map((d) => d.duration_min / 60);
-        if ($('sleep-chart')) {
-            $('sleep-chart').hidden = sleepSeries.length < 2;
-            const average = sleep?.week_average?.duration_min;
-            $('sleep-chart-title').textContent = 'Sleep · ' + sleepSeries.length + ' nights'
-                + (Number.isFinite(average) ? ' · ' + fmtDur(average) + ' average' : '');
+        if ($('insight-title')) {
+            $('insight-title').textContent = insightTitle;
+            $('insight-title').classList.toggle('warning', !!reviewSleep || debt?.status === 'severe');
         }
-        sparkline($('insight-sparkline'), sleepSeries, { color: '#22d3ee', height: 32 });
+        if ($('insight-body')) $('insight-body').textContent = insightBody;
+        paintSleepRibbon(sleep, debtNights);
 
         // FIT-128/129: per-card retry chips. Each chip surfaces when its
         // endpoint rejected/timed out (sentinel set by renderDashboard's
@@ -2610,7 +2745,7 @@
         // Sleep details
         // Sleep summary failed: fall back to the Oura status night.
         // shortcut: status comes from the unvetted daily cache, so only a >=60 min night is trusted.
-        const statusNight = !sleep && oura && oura.sleep_duration_min >= 60 ? {
+        const statusNight = !sleep && oura && oura.sleep_duration_min >= 60 && oura.sleep_duration_min <= 1440 ? {
             total_sleep_min: oura.sleep_duration_min,
             rem_sleep_min: (oura.sleep_breakdown_min || {}).rem,
             deep_sleep_min: (oura.sleep_breakdown_min || {}).deep,
@@ -3181,6 +3316,9 @@
     }
 
     async function renderHistory() {
+        // A slow response for the old range must not overwrite a later tap,
+        // even when the latest tap is a retry of the same range.
+        const current = startFetch('historyView');
         // FIT-115: write the empty-state KPI surfaces ("0", "Last N days")
         // before any data fetching or chart math runs. The original code
         // only set these AFTER the data pipeline, so any thrown error left
@@ -3199,6 +3337,7 @@
                 getOpenWearablesWorkouts(),
             ]);
         } catch (e) {
+            if (!current()) return;
             console.error('renderHistory: history fetch failed', e);
             $('chart-history-freq').innerHTML = '<div class="empty">Could not load history. Tap a range chip to retry.</div>';
             $('chart-history-volume').innerHTML = '<div class="empty">Could not load history. Tap a range chip to retry.</div>';
@@ -3209,6 +3348,7 @@
             return;
         }
 
+        if (!current()) return;
         // FIT-115: defend against malformed responses (e.g. a backend that
         // surfaces an empty object on a soft error). Without this guard,
         // a non-array `workouts` would crash `.map`/`.filter` below and
@@ -4001,8 +4141,9 @@
             || info?.fatigue_level && info.fatigue_level !== 'recovered');
     }
 
-    async function renderMuscleRecovery() {
+    async function renderMuscleRecovery(current) {
         const data = await getMuscleFatigue();
+        if (!current()) return;
         const host = $('muscle-recovery-groups');
         const empty = $('muscle-recovery-empty');
         const subEl = $('muscle-recovery-sub');
@@ -4141,11 +4282,24 @@
     }
 
     async function renderStats() {
+        const current = startFetch('statsView');
         const days = state.ranges.stats;
-        const [hist, ow] = await Promise.all([
-            getHistory(),
-            getOpenWearablesWorkouts(),
-        ]);
+        let hist, ow;
+        try {
+            [hist, ow] = await Promise.all([getHistory(), getOpenWearablesWorkouts()]);
+        } catch {
+            if (!current()) return;
+            for (const id of ['workouts', 'volume', 'avg-vol', 'rpe', 'sets', 'time']) {
+                $('stats-' + id).textContent = '—';
+                $('stats-' + id + (id === 'rpe' ? '-sub' : '-delta')).textContent = '';
+            }
+            $('chart-muscle-donut').replaceChildren();
+            $('muscle-legend').replaceChildren();
+            $('stats-range-error').hidden = false;
+            return;
+        }
+        if (!current()) return;
+        if ($('stats-range-error')) $('stats-range-error').hidden = true;
         const logged = Array.isArray(hist && hist.workouts) ? hist.workouts.map((w) => ({ ...w, source: 'lifted', canonical_category: w.canonical_category || 'strength_training' })) : [];
         const wearables = (Array.isArray(ow) ? ow : []).map(normalizeOpenWearablesHistoryRow);
         const all = mergeStrengthHistorySources(logged, wearables);
@@ -4183,7 +4337,8 @@
         $('stats-time').textContent = fmtDur(totalTime);
         $('stats-time-delta').innerHTML = renderDelta(totalTime - priorTime, 'min', false);
 
-        await renderMuscleRecovery();
+        await renderMuscleRecovery(current);
+        if (!current()) return;
 
         // Volume by muscle
         const muscles = {};
@@ -4210,6 +4365,7 @@
 
         // Insights list
         const insights = await getInsights();
+        if (!current()) return;
         const list = $('insights-list');
         list.innerHTML = '';
         const items = Array.isArray(insights && insights.insights) ? insights.insights : [];
@@ -5030,7 +5186,11 @@
             result.textContent = name + ' logged for ' + fmtDate(payload.date) + '.';
             toast(name + ' logged');
             invalidateCaches();
-            prepareLog().catch(() => { result.textContent += ' Reopen Log to refresh the list.'; });
+            if (state.currentTab === 'tab-log') {
+                prepareLog().catch(() => { result.textContent += ' Reopen Log to refresh the list.'; });
+            } else {
+                refreshVisibleRange();
+            }
         } catch {
             result.textContent = 'Couldn’t save. Check your connection and try again.';
             toast('Log failed', 'err');
@@ -5509,7 +5669,6 @@
             variant: 'warn',
         };
         renderActiveWorkout();
-        toast('Recovered unsaved workout details');
         return true;
     }
 
@@ -5874,8 +6033,9 @@
                 if (next) {
                     next.classList.add('set-row-next');
                     const justCompleted = !wasDone && ex.logged_sets[setIdx].done;
-                    if (justCompleted && next !== row) {
-                        next.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
+                    const keyboard = row.querySelector('input[data-field="done"]')?.matches?.(':focus-visible');
+                    if (justCompleted && next !== row && !keyboard) {
+                        next.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
                     }
                 }
             }
@@ -6063,6 +6223,11 @@
                         <label class="set-done-cell">
                             <span>Done</span>
                             <input type="checkbox" data-field="done"${set.done ? ' checked' : ''}>
+                            <svg class="set-done-mark" viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
+                                <rect width="44" height="44" rx="12"/>
+                                <path d="M12 22l7 7 13-14" pathLength="1" fill="none" stroke="white"
+                                      stroke-width="3.25" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
                         </label>
                         <input class="set-notes" type="text" placeholder="Set notes" aria-label="Set ${sidx + 1} notes" data-field="notes" value="${escapeHtml(set.notes)}">
                     </div>
@@ -6386,7 +6551,15 @@
         });
         const body = await res.json().catch(() => null);
         if (res.ok) {
-            return { ok: true, status: res.status, body, syncStatus: (body && body.sync_status) || 'inserted' };
+            // An empty 2xx (or a login page) is not an acknowledgement. Keep
+            // the same client workout ID in the queue until the server replies.
+            const syncStatus = body?.sync_status;
+            if (!syncStatus || body.error || (body.status && body.status !== 'success')
+                || (body.workout_id && body.workout_id !== (payload.client_workout_id || payload.id))) {
+                return { ok: false, status: res.status, body, syncStatus: 'pending',
+                    reason: 'The server did not confirm the save.' };
+            }
+            return { ok: true, status: res.status, body, syncStatus };
         }
         const err = body && body.error;
         let syncStatus = err && err.details && err.details.sync_status;
@@ -6440,7 +6613,7 @@
                     clearAdjustIntent();
                 }
                 invalidateCaches();
-                if (state.currentTab === 'tab-history') loadTab('tab-history');
+                refreshVisibleRange();
                 return { ok: true, status: result.syncStatus };
             }
             updateQueueEntry(clientId, {
@@ -6684,7 +6857,6 @@
             invalidateCaches();
             loadTab(state.currentTab);
             openWorkoutSavedConfirm({ ...summaryBase, queued: true, queued_reason: reasonMsg });
-            toast('Saved offline — will sync when back online');
         }
 
         if (!navigator.onLine) {
@@ -6701,7 +6873,8 @@
                 const summary = {
                     ...summaryBase,
                     adherence: (result.body && result.body.adherence) || null,
-                    duplicate: Boolean(result.body && result.body.duplicate),
+                    duplicate: result.syncStatus === 'already_synced' || Boolean(result.body?.duplicate),
+                    inserted: result.body?.sync_status === 'inserted',
                 };
                 $('modal-active').hidden = true;
                 state.activeWorkout = null;
@@ -6712,7 +6885,7 @@
                 openWorkoutSavedConfirm(summary);
             } else {
                 if (result.syncStatus === 'pending') {
-                    settleQueued('Server unavailable — queued for another sync attempt.');
+                    settleQueued('The server hasn’t confirmed the save. We’ll retry automatically.');
                     return;
                 }
                 // Backend could not save it yet — enqueue so user can retry/discard.
@@ -6754,6 +6927,9 @@
         const dismissBtn = $('btn-saved-dismiss');
         if (!modal || !titleEl || !subEl || !statsEl || !dismissBtn) return;
         const dateLabel = summary.date ? fmtDate(summary.date) : 'today';
+        const newlyLogged = summary.inserted && !summary.duplicate && !summary.queued;
+        modal.dataset.saveState = summary.queued ? 'queued' : newlyLogged ? 'inserted' : 'saved';
+        $('workout-saved-title').textContent = summary.queued ? 'Saved on this device' : 'Workout saved';
         if (summary.queued) {
             titleEl.textContent = 'Queued for sync.';
         } else {
@@ -7235,6 +7411,43 @@
         }
     }
 
+    // Keep the native buttons in place. Only the two edges of this decorative
+    // copy move, revealing the light lettering against the dark selection.
+    function wireSegments(group, onSelect) {
+        if (!group) return;
+        const buttons = qsa('button', group);
+        let selected = buttons.findIndex(button => button.classList.contains('active'));
+        const marker = document.createElement('span');
+        marker.className = 'segment-marker';
+        marker.setAttribute('aria-hidden', 'true');
+        marker.style.setProperty('--slots', buttons.length);
+        marker.style.setProperty('--selected', selected);
+        const labels = document.createElement('span');
+        marker.append(labels);
+        buttons.forEach((button, index) => {
+            const label = document.createElement('span');
+            label.dataset.label = button.textContent;
+            labels.append(label);
+            button.setAttribute('aria-pressed', String(index === selected));
+            button.addEventListener('click', event => {
+                // Keyboard, assistive and programmatic activation snap immediately.
+                if (!event.detail) delete marker.dataset.travel;
+                else if (index !== selected) marker.dataset.travel = index > selected ? 'right' : 'left';
+                selected = index;
+                marker.style.setProperty('--selected', selected);
+                buttons.forEach(other => {
+                    other.classList.toggle('active', other === button);
+                    other.setAttribute('aria-pressed', String(other === button));
+                });
+                onSelect(button);
+            });
+        });
+        if (window.CSS?.supports('clip-path', 'inset(0 round 9px)')) {
+            group.append(marker);
+            group.classList.add('has-segment-marker');
+        }
+    }
+
     // --- Init ----------------------------------------------------
     function wireEvents() {
         wireNavigation();
@@ -7245,33 +7458,18 @@
             btn.addEventListener('keydown', handleTabKeydown);
         });
 
-        // Log segmented
-        qsa('.seg-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const t = btn.getAttribute('data-log-type');
-                qsa('.seg-btn').forEach((b) => {
-                    b.classList.toggle('active', b === btn);
-                    b.setAttribute('aria-pressed', String(b === btn));
-                });
-                if ($('log-result')) $('log-result').textContent = '';
-                qsa('.log-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${t}`));
-            });
+        wireSegments(qs('.segmented'), btn => {
+            const panel = btn.getAttribute('aria-controls');
+            if ($('log-result')) $('log-result').textContent = '';
+            qsa('.log-panel').forEach(p => p.classList.toggle('active', p.id === panel));
         });
-
-        // Range chips
-        qsa('#history-range-chips .chip-btn').forEach((c) => {
-            c.addEventListener('click', () => {
-                state.ranges.history = Number(c.dataset.range);
-                qsa('#history-range-chips .chip-btn').forEach((x) => x.classList.toggle('active', x === c));
-                renderHistory();
-            });
+        wireSegments($('history-range-chips'), btn => {
+            state.ranges.history = Number(btn.dataset.range);
+            renderHistory();
         });
-        qsa('#stats-range-chips .chip-btn').forEach((c) => {
-            c.addEventListener('click', () => {
-                state.ranges.stats = Number(c.dataset.range);
-                qsa('#stats-range-chips .chip-btn').forEach((x) => x.classList.toggle('active', x === c));
-                renderStats();
-            });
+        wireSegments($('stats-range-chips'), btn => {
+            state.ranges.stats = Number(btn.dataset.range);
+            renderStats();
         });
 
         // Log buttons

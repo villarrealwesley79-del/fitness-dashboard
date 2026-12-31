@@ -132,14 +132,15 @@ process.stdout.write(JSON.stringify({ restored, active: e.state.activeWorkout, c
         "message": "Recovered unsaved workout details from this device.",
         "variant": "warn",
     }
-    assert output["calls"] == ["render", "Recovered unsaved workout details"]
+    # The persistent status is the only notice. A second toast obscures the set controls.
+    assert output["calls"] == ["render"]
 
 
 def test_frontend_asset_versions_stay_in_sync():
     # Stable deployment/cache constants are intentionally source contracts.
-    assert "/static/js/app-loader.js?v=20261231-duo" in APP_HTML
-    assert "/static/js/app.js?v=20261231-duo" in APP_LOADER_JS
-    assert "const CACHE_NAME = 'fitness-dashboard-v20261231-duo';" in APP_SW
+    assert "/static/js/app-loader.js?v=20261231-bits" in APP_HTML
+    assert "/static/js/app.js?v=20261231-bits" in APP_LOADER_JS
+    assert "const CACHE_NAME = 'fitness-dashboard-v20261231-bits';" in APP_SW
     assert "const ACTIVE_WORKOUT_DRAFT_KEY = 'fit168:active-workout-draft:v1';" in APP_JS
     assert "const ACTIVE_WORKOUT_DRAFT_VERSION = 1;" in APP_JS
 

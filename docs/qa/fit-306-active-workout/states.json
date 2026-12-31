@@ -12,6 +12,7 @@
     {"id": "queued", "selector": "#saved-title", "expected_text": "Queued for sync."},
     {"id": "conflicted", "selector": "#active-workout-status", "expected_text": "Server reported a conflict — see the sync queue."},
     {"id": "saved", "selector": "#saved-title", "expected_text": "Logged."},
+    {"id": "duplicate", "selector": "#saved-title", "expected_text": "Already logged."},
     {"id": "empty", "selector": ".active-empty", "expected_text": "No exercises left in this workout."},
     {"id": "blocked", "selector": "#active-workout-status", "expected_text": "Sign in, then retry the workout from the sync queue."},
     {"id": "warning", "selector": "#active-workout-status", "expected_text": "Validation failed: log at least one set before completing this workout."}

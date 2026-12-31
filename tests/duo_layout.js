@@ -18,8 +18,25 @@ async (page) => {
     };
 
     await page.locator('#btn-start-workout:enabled').waitFor();
+    const slider = page.locator('#sleep-night');
+    await slider.waitFor();
+    const read = async value => {
+        const actual = await slider.getAttribute('aria-valuetext');
+        if (actual !== value) throw Error('Unexpected sleep value ' + actual);
+    };
+    await read('Mar 10, 7h 31m');
+    await slider.press('ArrowLeft');
+    await read('Mar 9, No reading');
+    if (await page.locator('#sleep-plot .selected').count()) throw Error('Dot on a missing night');
+    await slider.press('Home');
+    await read('Mar 4, 7h 5m');
+    await slider.press('End');
+    await slider.click({ position: { x: (await slider.boundingBox()).width * 4.5 / 7, y: 26 } });
+    await read('Mar 8, 7h 43m');
+    await page.evaluate(() => window.scrollTo(0, 0));
     for (const [width, height] of [[466, 678], [382, 580], [951, 669], [669, 951]]) {
         await size(width, height);
+        await read('Mar 8, 7h 43m');
         await visible('#btn-start-workout');
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('Overflow');
         if (width < 640) continue;
@@ -41,6 +58,11 @@ async (page) => {
     if (await page.locator('#flex-switch').getAttribute('aria-checked') !== 'false') throw Error('Stale Flex mode');
 
     await page.locator('#tab-btn-log').click();
+    await page.locator('[data-log-type="recovery"]').click();
+    await page.locator('#panel-recovery').waitFor();
+    await page.locator('[data-log-type="cardio"]').press('Space');
+    if (await page.locator('.seg-btn[aria-pressed=true][data-log-type=cardio]').count() !== 1 ||
+        await page.locator('.seg-btn[aria-pressed=true]').count() !== 1) throw Error('Wrong log selection');
     const text = page.locator('#cardio-notes');
     await text.fill('Keep through rotation');
     await text.evaluate(el => el.setSelectionRange(2, 7));

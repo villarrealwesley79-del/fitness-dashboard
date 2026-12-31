@@ -16,7 +16,7 @@ const element = () => ({
 });
 [
   'dash-sleep', 'glance-sleep-quality', 'insight-title',
-  'insight-body', 'insight-sparkline', 'v-rhr', 'v-hrv', 'v-rhr-week',
+  'insight-body', 'v-rhr', 'v-hrv', 'v-rhr-week',
   'v-rhr-week-sub', 'v-temp', 'v-temp-delta', 'v-steps', 'v-steps-goal',
   'v-active-cal', 'v-active-cal-goal', 'v-steps-week', 'v-steps-week-sub',
   'v-active-min', 'v-active-min-goal', 'spark-steps', 'spark-active-min',
@@ -413,6 +413,7 @@ def test_sleep_summary_reads_the_preferred_provider_night_and_keeps_missing_stag
 
     payload = isolated_app.app.test_client().get("/api/sleep/summary").get_json()
 
+    assert payload["end_date"] == _day(0)
     assert payload["last_night"]["total_sleep_min"] == 480
     assert payload["last_night"]["source"] == "oura"
     assert payload["last_night"]["sleep_score"] is None
@@ -431,6 +432,20 @@ def test_sleep_summary_excludes_an_inconsistent_night_from_the_averages(facts_db
     assert payload["data_quality"]["source"] == "oura"
     assert [row["date"] for row in payload["trend_data"]] == [_day(1)]
     assert payload["week_average"]["duration_min"] == 480
+
+
+def test_sleep_window_excludes_a_duration_longer_than_a_day(facts_db, isolated_app):
+    _sleep(facts_db, 2, 440)
+    _sleep(facts_db, 1, 420)
+    _sleep(facts_db, 0, 1480)
+
+    payload = isolated_app.app.test_client().get("/api/sleep/summary").get_json()
+
+    assert payload["data_quality"]["status"] == "inconsistent"
+    assert payload["data_quality"]["excluded_dates"] == [_day(0)]
+    assert [row["date"] for row in payload["trend_data"]] == [_day(2), _day(1)]
+    assert payload["week_average"]["duration_min"] == 430
+    assert isolated_app.calculate_sleep_debt(days=7)["sample_count"] == 2
 
 
 def test_sleep_summary_bedtime_spread_comes_from_wake_time_minus_time_in_bed(facts_db, isolated_app):
